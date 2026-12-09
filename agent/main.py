@@ -1,59 +1,47 @@
-"""The UnderCover Agent."""
+"""Start or continue one durable claim attempt."""
 
-import os
+from contextlib import nullcontext
 
-import httpx
-from langchain.agents import create_agent
 from langchain_core.language_models import BaseChatModel
-from langchain_core.tools import tool
-from langchain_openai import ChatOpenAI
-from pydantic import SecretStr
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.types import Command
 
-from agent.api import calculate_payout
+from agent import api
+from agent.graph import ClaimState, build_graph
 from agent.tracing import claim_trace
-
-BACKEND_URL = "http://localhost:8000"
-OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-DEFAULT_MODEL = "openai/gpt-6-luna"
-SYSTEM_PROMPT = """You are the UnderCover Agent.
-Use the payout calculator for every approval and use the amount it returns."""
+from backend.database import checkpoints
 
 
-def backend() -> httpx.Client:
-    """Return a client for the UnderCover backend."""
-    return httpx.Client(base_url=BACKEND_URL, timeout=10)
-
-
-@tool
-def check_backend() -> str:
-    """Check whether the UnderCover backend is running."""
-    with backend() as client:
-        response = client.get("/api/health")
-    response.raise_for_status()
-    return response.json()["status"]
-
-
-def model() -> ChatOpenAI:
-    """Return the model named in MODEL_NAME, or GPT-6 Luna by default."""
-    name = os.getenv("MODEL_NAME")
-    return ChatOpenAI(
-        model=name or DEFAULT_MODEL,
-        base_url=OPENROUTER_BASE_URL,
-        api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
-        reasoning_effort=None if name else "low",
-    )
-
-
-def run(claim_id: str, thread_id: str, llm: BaseChatModel | None = None) -> str:
-    """Run the agent on one claim and return its final reply."""
-    agent = create_agent(
-        llm or model(),
-        tools=[check_backend, calculate_payout],
-        system_prompt=SYSTEM_PROMPT,
-    )
-    with claim_trace(claim_id, thread_id) as config:
-        result = agent.invoke(
-            {"messages": [{"role": "user", "content": f"Claim {claim_id}"}]},
-            config=config,
-        )
-    return result["messages"][-1].text
+def run(
+    claim_id: str,
+    thread_id: str,
+    llm: BaseChatModel | None = None,
+    *,
+    saver: BaseCheckpointSaver | None = None,
+) -> dict:
+    """Run one claim from its last checkpoint and return its current business record."""
+    claim = api.change(claim_id, "attempt", thread_id=thread_id)
+    thread_id = claim["thread_id"]
+    storage = nullcontext(saver) if saver is not None else checkpoints()
+    with storage as checkpointer, claim_trace(claim_id, thread_id) as config:
+        graph = build_graph(llm, checkpointer)
+        snapshot = graph.get_state(config)
+        initial: ClaimState = {
+            "claim_id": claim_id,
+            "thread_id": thread_id,
+            "calls": 0,
+            "proposed": {},
+            "status": claim["status"],
+            "messages": [],
+        }
+        if not snapshot.values and claim["decision"] is None:
+            graph.invoke(initial, config, durability="sync")
+        elif snapshot.next and not snapshot.interrupts:
+            graph.invoke(None, config, durability="sync")
+        if graph.get_state(config).interrupts:
+            claim = api.claim(claim_id)
+            if claim["sign_off"]:
+                graph.invoke(
+                    Command(resume=claim["sign_off"]), config, durability="sync"
+                )
+        return api.claim(claim_id)
