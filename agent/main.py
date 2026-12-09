@@ -3,20 +3,20 @@
 import os
 
 import httpx
-from dotenv import load_dotenv
 from langchain.agents import create_agent
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
-load_dotenv(override=True)
+from agent.api import calculate_payout
+from agent.tracing import claim_trace
 
 BACKEND_URL = "http://localhost:8000"
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "openai/gpt-6-luna"
 SYSTEM_PROMPT = """You are the UnderCover Agent.
-Check that the backend is running, then say hello."""
+Use the payout calculator for every approval and use the amount it returns."""
 
 
 def backend() -> httpx.Client:
@@ -47,10 +47,13 @@ def model() -> ChatOpenAI:
 def run(claim_id: str, thread_id: str, llm: BaseChatModel | None = None) -> str:
     """Run the agent on one claim and return its final reply."""
     agent = create_agent(
-        llm or model(), tools=[check_backend], system_prompt=SYSTEM_PROMPT
+        llm or model(),
+        tools=[check_backend, calculate_payout],
+        system_prompt=SYSTEM_PROMPT,
     )
-    result = agent.invoke(
-        {"messages": [{"role": "user", "content": f"Claim {claim_id}"}]},
-        config={"configurable": {"thread_id": thread_id}},
-    )
+    with claim_trace(claim_id, thread_id) as config:
+        result = agent.invoke(
+            {"messages": [{"role": "user", "content": f"Claim {claim_id}"}]},
+            config=config,
+        )
     return result["messages"][-1].text
