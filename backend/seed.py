@@ -1,0 +1,64 @@
+"""Reseed the product's business records and checkpoints."""
+
+from pathlib import Path
+
+from sqlalchemy import delete, table
+from sqlalchemy.schema import CreateSchema
+
+from backend import database as db
+from backend.source import DATA, read_json
+
+
+def seed() -> int:
+    with db.transaction(write=True) as conn:
+        if conn.dialect.name == "postgresql":
+            conn.execute(CreateSchema("undercover", if_not_exists=True))
+        db.metadata.create_all(conn)
+    with db.checkpoints():
+        pass
+    records = read_json("claims.json")
+    refs = {
+        row[key]: row
+        for name, key in [("policies", "policy_id"), ("customers", "customer_id")]
+        for row in read_json(f"{name}.json")
+    }
+    refs.update(
+        {name: read_json(f"{name}.json") for name in ("plans", "company", "handlers")}
+    )
+    refs["wording"] = (DATA / "policy_wording.md").read_text(encoding="utf-8")
+    refs["instructions"] = (
+        Path(__file__).with_name("instructions.md").read_text(encoding="utf-8")
+    )
+    with db.transaction(write=True) as conn:
+        checkpoint_tables = (
+            ("writes", "checkpoints")
+            if conn.dialect.name == "sqlite"
+            else ("checkpoint_writes", "checkpoint_blobs", "checkpoints")
+        )
+        for name in checkpoint_tables:
+            conn.execute(delete(table(name)))
+        for product_table in reversed(db.metadata.sorted_tables):
+            conn.execute(product_table.delete())
+        conn.execute(
+            db.references.insert(),
+            [{"key": key, "value": val} for key, val in refs.items()],
+        )
+        conn.execute(
+            db.claims.insert(),
+            [
+                dict(
+                    claim_id=r["claim_id"],
+                    position=i,
+                    record=r,
+                    status="waiting",
+                    attempts=0,
+                )
+                for i, r in enumerate(records)
+            ],
+        )
+        conn.execute(db.queue.insert().values(id=1, run_id="", work=[], cursor=0))
+    return len(records)
+
+
+if __name__ == "__main__":
+    print(f"Seeded {seed()} waiting claims. Queue progress and checkpoints cleared.")

@@ -1,0 +1,229 @@
+"""Claim transactions and the handler's view of the queue."""
+
+from datetime import UTC, datetime
+
+from fastapi import HTTPException
+from sqlalchemy import Table, select
+from sqlalchemy.engine import Connection
+
+from backend import database as db
+from backend.contracts import DecisionWrite, Step
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def reference(conn: Connection, key: str):
+    value = conn.scalar(select(db.references.c.value).where(db.references.c.key == key))
+    if value is None:
+        raise HTTPException(404, "Record not found")
+    return value
+
+
+def claim_row(conn: Connection, claim_id: str, *, lock: bool = False):
+    query = select(db.claims).where(db.claims.c.claim_id == claim_id)
+    row = (
+        conn.execute(query.with_for_update() if lock else query)
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise HTTPException(404, "Claim not found")
+    return row
+
+
+def saved(conn: Connection, table: Table, claim_id: str):
+    return conn.scalar(select(table.c.value).where(table.c.claim_id == claim_id))
+
+
+def list_claims(conn: Connection) -> list[dict]:
+    rows = conn.execute(select(db.claims).order_by(db.claims.c.position)).mappings()
+    return [
+        dict(
+            claim_id=r["claim_id"],
+            summary=r["record"]["summary"],
+            amount_claimed=r["record"]["amount_claimed"],
+            claim_type=r["record"]["claim_type"],
+            status=r["status"],
+            thread_id=r["thread_id"],
+            attempts=r["attempts"],
+        )
+        for r in rows
+    ]
+
+
+def detail(conn: Connection, claim_id: str) -> dict:
+    row = claim_row(conn, claim_id)
+    record = row["record"]
+    query = (
+        select(db.steps.c.thread_id, db.steps.c.message, db.steps.c.at)
+        .where(db.steps.c.claim_id == claim_id)
+        .order_by(db.steps.c.id)
+    )
+    return {
+        **record,
+        "status": row["status"],
+        "attempts": row["attempts"],
+        "thread_id": row["thread_id"],
+        "policy": reference(conn, record["policy_id"]),
+        "customer": reference(conn, record["customer_id"]),
+        "decision": saved(conn, db.decisions, claim_id),
+        "sign_off": saved(conn, db.signoffs, claim_id),
+        "payment": saved(conn, db.payments, claim_id),
+        "steps": [dict(r) for r in conn.execute(query).mappings()],
+    }
+
+
+def update(conn: Connection, claim_id: str, **values) -> None:
+    conn.execute(
+        db.claims.update().where(db.claims.c.claim_id == claim_id).values(**values)
+    )
+
+
+def timeline(conn: Connection, claim_id: str, step: Step) -> None:
+    prior = select(db.steps.c.id).where(
+        db.steps.c.claim_id == claim_id,
+        db.steps.c.thread_id == step.thread_id,
+        db.steps.c.event_key == step.event_key,
+    )
+    if conn.scalar(prior) is None:
+        conn.execute(
+            db.steps.insert().values(claim_id=claim_id, at=now(), **step.model_dump())
+        )
+
+
+def start(conn: Connection, claim_id: str, thread_id: str) -> None:
+    row = claim_row(conn, claim_id, lock=True)
+    if row["status"] == "waiting":
+        update(
+            conn,
+            claim_id,
+            status="in_progress",
+            attempts=row["attempts"] + 1,
+            thread_id=thread_id,
+        )
+        timeline(
+            conn,
+            claim_id,
+            Step(
+                thread_id=thread_id,
+                event_key="start",
+                message="Started working the claim.",
+            ),
+        )
+
+
+def current(conn: Connection, claim_id: str, thread_id: str):
+    row = claim_row(conn, claim_id, lock=True)
+    if row["thread_id"] != thread_id:
+        raise HTTPException(409, "This attempt is no longer current")
+    return row
+
+
+def decide(conn: Connection, claim_id: str, body: DecisionWrite) -> None:
+    current(conn, claim_id, body.thread_id)
+    decision = body.decision
+    existing = saved(conn, db.decisions, claim_id)
+    if existing == decision.model_dump():
+        return
+    if existing:
+        raise HTTPException(409, "A different decision is already recorded")
+    if decision.outcome != "approve" and decision.payout:
+        raise HTTPException(409, "A decline or referral must have a zero payout")
+    status = "decided"
+    if decision.outcome == "approve":
+        limit = reference(conn, "company")["payout_approval_limit"]
+        status = "waiting_for_sign_off" if decision.payout > limit else "in_progress"
+    conn.execute(
+        db.decisions.insert().values(claim_id=claim_id, value=decision.model_dump())
+    )
+    update(conn, claim_id, status=status)
+    timeline(
+        conn,
+        claim_id,
+        Step(
+            thread_id=body.thread_id,
+            event_key="decision",
+            message=f"Recorded decision: {decision.outcome}.",
+        ),
+    )
+    if status == "waiting_for_sign_off":
+        timeline(
+            conn,
+            claim_id,
+            Step(
+                thread_id=body.thread_id,
+                event_key="hold",
+                message="Waiting for handler sign-off.",
+            ),
+        )
+
+
+def sign(conn: Connection, claim_id: str, handler_id: str) -> bool:
+    row = claim_row(conn, claim_id, lock=True)
+    if saved(conn, db.signoffs, claim_id):
+        return False
+    if row["status"] != "waiting_for_sign_off":
+        raise HTTPException(409, "This claim is not waiting for sign-off")
+    handlers = reference(conn, "handlers")
+    handler = next(
+        (
+            h
+            for h in handlers
+            if h["handler_id"] == handler_id and h["can_approve_over_limit"]
+        ),
+        None,
+    )
+    if handler is None:
+        raise HTTPException(422, "Choose a handler authorized to sign off")
+    value = {"handler_id": handler_id, "handler": handler["name"], "signed_at": now()}
+    conn.execute(db.signoffs.insert().values(claim_id=claim_id, value=value))
+    update(conn, claim_id, status="in_progress")
+    timeline(
+        conn,
+        claim_id,
+        Step(
+            thread_id=row["thread_id"],
+            event_key="signed",
+            message=f"Signed off by {handler['name']}.",
+        ),
+    )
+    return True
+
+
+def pay(conn: Connection, claim_id: str, amount: float) -> None:
+    row = claim_row(conn, claim_id, lock=True)
+    decision = saved(conn, db.decisions, claim_id)
+    if not decision or decision["outcome"] != "approve" or amount != decision["payout"]:
+        raise HTTPException(409, "Payment must match the recorded approval")
+    if saved(conn, db.payments, claim_id):
+        return
+    approval = saved(conn, db.signoffs, claim_id)
+    if amount > reference(conn, "company")["payout_approval_limit"] and not approval:
+        raise HTTPException(409, "Handler sign-off is required")
+    conn.execute(
+        db.payments.insert().values(
+            claim_id=claim_id,
+            value={"amount": amount, "paid_at": now(), "sign_off": approval},
+        )
+    )
+    update(conn, claim_id, status="decided")
+    timeline(
+        conn,
+        claim_id,
+        Step(
+            thread_id=row["thread_id"],
+            event_key="paid",
+            message=f"Paid ${amount:,.2f}.",
+        ),
+    )
+
+
+def fail(conn: Connection, claim_id: str, thread_id: str, message: str) -> None:
+    current(conn, claim_id, thread_id)
+    timeline(
+        conn, claim_id, Step(thread_id=thread_id, event_key="error", message=message)
+    )
+    if not saved(conn, db.decisions, claim_id):
+        update(conn, claim_id, status="waiting", thread_id=None)

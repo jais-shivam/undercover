@@ -1,9 +1,11 @@
-"""The UnderCover backend."""
+"""The UnderCover claims API."""
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI
 
+from backend import database as db
+from backend import records
+from backend.contracts import Attempt, DecisionWrite, Failure, Payment, SignOff, Step
 from backend.payout import Calculation, calculate
-from backend.source import read_json
 
 app = FastAPI(title="UnderCover")
 
@@ -16,13 +18,90 @@ def health() -> dict[str, str]:
 
 @app.post("/api/payouts/calculate", operation_id="calculate_payout")
 def payout(request: Calculation) -> dict:
-    """Calculate a payout using the customer's policy and the company approval limit."""
-    policies = {row["policy_id"]: row for row in read_json("policies.json")}
-    if request.policy_id not in policies:
-        raise HTTPException(404, "Unknown policy")
-    return calculate(
-        request,
-        policies[request.policy_id],
-        read_json("plans.json"),
-        read_json("company.json")["payout_approval_limit"],
-    )
+    """Calculate a payout using the customer's policy and company approval limit."""
+    with db.transaction() as conn:
+        return calculate(
+            request,
+            records.reference(conn, request.policy_id),
+            records.reference(conn, "plans"),
+            records.reference(conn, "company")["payout_approval_limit"],
+        )
+
+
+@app.get("/api/claims", operation_id="list_claims")
+def claims() -> list[dict]:
+    """List claims in queue order."""
+    with db.transaction() as conn:
+        return records.list_claims(conn)
+
+
+@app.get("/api/claims/{claim_id}", operation_id="get_claim")
+def claim(claim_id: str) -> dict:
+    """Read a claim, related records, payment and timeline."""
+    with db.transaction() as conn:
+        return records.detail(conn, claim_id)
+
+
+@app.get("/api/handlers", operation_id="list_handlers")
+def handlers() -> list[dict]:
+    """List the handlers who can sign off a payout."""
+    with db.transaction() as conn:
+        return records.reference(conn, "handlers")
+
+
+@app.get("/api/instructions", operation_id="get_instructions")
+def instructions() -> dict[str, str]:
+    """Read the claim agent's instructions and policy wording."""
+    with db.transaction() as conn:
+        return {
+            key: records.reference(conn, key) for key in ("instructions", "wording")
+        }
+
+
+@app.post("/api/claims/{claim_id}/attempt", operation_id="start_attempt")
+def start(claim_id: str, body: Attempt) -> dict:
+    """Start a waiting claim or return the existing attempt."""
+    with db.transaction(write=True) as conn:
+        records.start(conn, claim_id, body.thread_id)
+        return records.detail(conn, claim_id)
+
+
+@app.post("/api/claims/{claim_id}/steps", operation_id="record_step")
+def step(claim_id: str, body: Step) -> dict:
+    """Append a claim step once within the current attempt."""
+    with db.transaction(write=True) as conn:
+        records.current(conn, claim_id, body.thread_id)
+        records.timeline(conn, claim_id, body)
+    return {"recorded": True}
+
+
+@app.post("/api/claims/{claim_id}/decision", operation_id="record_decision")
+def decide(claim_id: str, body: DecisionWrite) -> dict:
+    """Record a claim decision and determine whether payment needs sign-off."""
+    with db.transaction(write=True) as conn:
+        records.decide(conn, claim_id, body)
+        return records.detail(conn, claim_id)
+
+
+@app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off")
+def sign_off(claim_id: str, body: SignOff) -> dict:
+    """Save the handler's sign-off on a held claim."""
+    with db.transaction(write=True) as conn:
+        records.sign(conn, claim_id, body.handler_id)
+        return records.detail(conn, claim_id)
+
+
+@app.post("/api/claims/{claim_id}/pay", operation_id="pay_claim")
+def pay(claim_id: str, body: Payment) -> dict:
+    """Pay the recorded approval at its approved amount."""
+    with db.transaction(write=True) as conn:
+        records.pay(conn, claim_id, body.amount)
+        return records.detail(conn, claim_id)
+
+
+@app.post("/api/claims/{claim_id}/failure", operation_id="fail_attempt")
+def fail(claim_id: str, body: Failure) -> dict:
+    """Record an execution error and release an undecided claim for a fresh attempt."""
+    with db.transaction(write=True) as conn:
+        records.fail(conn, claim_id, body.thread_id, body.message)
+        return records.detail(conn, claim_id)
