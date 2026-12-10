@@ -7,9 +7,10 @@
   },
   "scripts": {
     "prepare": "lefthook install && playwright install chromium",
-    "seed": "uv run --env-file .env -m backend.seed",
-    "dev": "concurrently -k -n backend,dashboard npm:dev:backend npm:dev:dashboard",
-    "dev:backend": "uv run -m uvicorn backend.main:app --reload --reload-dir backend",
+    "seed": "node scripts/with-env.mjs -m backend.seed",
+    "dev": "concurrently -k -n backend,dashboard,agent npm:dev:backend npm:dev:dashboard npm:dev:agent",
+    "dev:backend": "node scripts/with-env.mjs -m uvicorn backend.main:app --reload --reload-dir backend",
+    "dev:agent": "node scripts/with-env.mjs -m agent.service",
     "dev:dashboard": "vite dashboard",
     "format": "uv run ruff format && prettier --write -u dashboard e2e *.config.*",
     "check": "npm run check:python && npm run check:ts && npm run e2e",
@@ -18,6 +19,8 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource-variable/instrument-sans": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },

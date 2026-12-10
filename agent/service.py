@@ -1,11 +1,15 @@
 """HTTP entry point for queue runs and committed sign-offs."""
 
+import os
 from contextlib import asynccontextmanager
+from urllib.parse import urlsplit
 
+import uvicorn
 from fastapi import BackgroundTasks, FastAPI, Request
 
 from agent.worker import Worker
 from backend.database import checkpoints
+from backend.notify import DEFAULT_AGENT
 from backend.runs import QueueLimit
 
 
@@ -44,3 +48,8 @@ def resume(claim_id: str, tasks: BackgroundTasks, request: Request) -> dict:
     """Schedule a signed claim for immediate continuation."""
     tasks.add_task(request.app.state.worker.work, claim_id, signed_only=True)
     return {"claim_id": claim_id}
+
+
+if __name__ == "__main__":
+    address = urlsplit(os.getenv("UNDERCOVER_AGENT", DEFAULT_AGENT))
+    uvicorn.run(app, host=address.hostname or "127.0.0.1", port=address.port or 80)

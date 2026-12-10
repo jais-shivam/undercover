@@ -55,8 +55,8 @@ Add a small agent web service at `UNDERCOVER_AGENT`, defaulting to `http://127.0
 
 Build the pilot queue, claim detail with live steps, and read-only instructions using `docs/BRAND.md`. On a held claim, let the handler select their name and sign off. Refresh the detail and queue while the agent pays. Use the saved handler and time on the payment record. Start the backend, dashboard and agent service together with Windows-compatible `npm run dev` scripts. Pass `.env` explicitly to development processes that need it and remove the agent's import-time dotenv loading.
 
-- [ ] Dashboard tests show the queue's four statuses, the claim's documents and reasons, the steps and the instructions. With delayed payment, signing off shows **In progress** and removes the sign-off action. Once paid, the detail shows the amount in USD, handler and sign-off time.
-- [ ] `npm run e2e` starts an isolated dashboard and SQLite backend. Point that backend's `UNDERCOVER_AGENT` at a recording stand-in on **8003**. Click sign-off and verify the stand-in receives the correct claim ID once and can already read its committed sign-off, even with the development agent running on **8002**. Python integration tests exercise actual graph resume and payment.
+- [x] Dashboard tests show the queue's four statuses, the claim's documents and reasons, the steps and the instructions. With delayed payment, signing off shows **In progress** and removes the sign-off action. Once paid, the detail shows the amount in USD, handler and sign-off time.
+- [x] `npm run e2e` starts an isolated dashboard and SQLite backend. Point that backend's `UNDERCOVER_AGENT` at a recording stand-in on **8003**. Click sign-off and verify the stand-in receives the correct claim ID once and can already read its committed sign-off, even with the development agent running on **8002**. Python integration tests exercise actual graph resume and payment.
 
 ## Phase 6 — Verify the handoff and recovery
 
