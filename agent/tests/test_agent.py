@@ -1,8 +1,11 @@
 import pytest
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableConfig
 
 from agent import api, graph, main
 from agent.model import model
 from agent.tests.stubs import call, decision, stub
+from backend.database import checkpoints
 
 CLAIM = "CLM-1001"
 
@@ -69,5 +72,44 @@ def test_model_name(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "stub")
     monkeypatch.delenv("MODEL_NAME", raising=False)
     assert model().model_name == "openai/gpt-6-luna"
+    assert model().max_tokens == 1600
+    assert model(output_tokens=256).max_tokens == 256
     monkeypatch.setenv("MODEL_NAME", "openrouter/free")
     assert model().model_name == "openrouter/free"
+
+
+def test_crash_after_last_call_was_reserved():
+    api.change(CLAIM, "attempt", thread_id="one")
+    for _ in range(30):
+        api.change(CLAIM, "model-calls", thread_id="one")
+    with pytest.raises(api.Refused, match="30-model-call"):
+        main.run(CLAIM, "one", stub())
+    assert (
+        len([s for s in api.claim(CLAIM)["steps"] if "model call" in s["message"]])
+        == 30
+    )
+
+
+def test_malformed_tool_call_is_not_replayed_to_the_provider():
+    bad = AIMessage(
+        content="",
+        additional_kwargs={
+            "tool_calls": [
+                {
+                    "id": "partial",
+                    "type": "function",
+                    "function": {"name": "calculate_payout", "arguments": '{"lines":['},
+                }
+            ]
+        },
+    )
+    assert bad.invalid_tool_calls
+    with checkpoints() as saver:
+        result = main.run(CLAIM, "one", stub(bad, decision(0, "refer")), saver=saver)
+        config: RunnableConfig = {"configurable": {"thread_id": "one"}}
+        messages = graph.build_graph(None, saver).get_state(config).values["messages"]
+    assert result["status"] == "decided"
+    assert any("invalid JSON" in step["message"] for step in result["steps"])
+    for reply in (msg for msg in messages if isinstance(msg, AIMessage)):
+        assert not reply.invalid_tool_calls
+        assert "partial" not in str(reply.additional_kwargs)

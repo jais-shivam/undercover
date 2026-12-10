@@ -25,7 +25,12 @@ def main(argv: list[str] | None = None) -> int:
         response = httpx.post(
             f"{url}/runs/queue", json={"limit": args.limit}, timeout=timeout
         )
-    response.raise_for_status()
+    if response.is_error:
+        message = response.reason_phrase
+        if "application/json" in response.headers.get("content-type", ""):
+            message = response.json().get("detail", message)
+        print(message)
+        return 1
     result = response.json()
     if args.claim_id:
         print(f"{args.claim_id}: {result['status']}")

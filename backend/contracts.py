@@ -4,6 +4,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+MAX_MODEL_CALLS = 30
+
 type Money = Annotated[float, Field(ge=0, multiple_of=0.01, allow_inf_nan=False)]
 type Text = Annotated[str, Field(min_length=1)]
 

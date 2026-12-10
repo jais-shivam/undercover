@@ -1,7 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from openai import APIStatusError
 
 from agent import __main__ as command
 from agent import api, graph, service
@@ -137,3 +139,44 @@ def test_signed_offline_recovered_before_dispatch():
     assert result["claims"] == ["CLM-1001"]
     assert api.claim("CLM-1001")["payment"]["sign_off"]["handler_id"] == "HND-03"
     assert api.claim("CLM-1002")["attempts"] == 0
+
+
+def test_restart_pays_prior_signoff_before_finishing_saved_batch():
+    held_id, next_id = "CLM-1001", "CLM-1002"
+    with checkpoints() as saver:
+        Worker(saver, stub(decision())).work(held_id)
+    batch = api.request("POST", "runs/queue", {"limit": 1})
+    assert batch["work"] == [next_id]
+    api.change(held_id, "sign-off", handler_id="HND-01")
+
+    with checkpoints() as saver:
+        worker = Worker(saver, stub(decision(0, "refer")), stub(call("work_queue")))
+        result = worker.queue(5)
+
+    assert result == {"run_id": batch["run_id"], "claims": [next_id], "errors": {}}
+    held = api.claim(held_id)
+    assert held["attempts"] == 1
+    assert held["payment"]["paid_at"] <= api.claim(next_id)["steps"][0]["at"]
+    assert api.claim("CLM-1003")["attempts"] == 0
+
+
+def test_queue_provider_failure_is_actionable(monkeypatch, capsys):
+    with TestClient(service.app) as client:
+
+        def reject(limit):
+            reply = httpx2.Response(
+                402, request=httpx2.Request("POST", "https://openrouter.ai")
+            )
+            raise APIStatusError("Insufficient credits", response=reply, body=None)
+
+        monkeypatch.setattr(service.app.state.worker, "queue", reject)
+        monkeypatch.setattr(
+            command.httpx,
+            "post",
+            lambda url, **kwargs: client.post("/runs/queue", json=kwargs["json"]),
+        )
+        assert cli(["--limit", "5"]) == 1
+    assert (
+        "OpenRouter returned HTTP 402. The queue run is saved."
+        in capsys.readouterr().out
+    )

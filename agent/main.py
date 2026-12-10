@@ -21,11 +21,20 @@ def run(
 ) -> dict:
     """Run one claim from its last checkpoint and return its current business record."""
     claim = api.change(claim_id, "attempt", thread_id=thread_id)
-    thread_id = claim["thread_id"]
+    return continue_claim(claim, llm, saver)
+
+
+def continue_claim(
+    claim: dict, llm: BaseChatModel | None, saver: BaseCheckpointSaver | None
+) -> dict:
+    claim_id, thread_id = claim["claim_id"], claim["thread_id"]
     storage = nullcontext(saver) if saver is not None else checkpoints()
     with storage as checkpointer, claim_trace(claim_id, thread_id) as config:
         graph = build_graph(llm, checkpointer)
         snapshot = graph.get_state(config)
+        if snapshot.interrupts and claim["sign_off"]:
+            graph.invoke(Command(resume=claim["sign_off"]), config, durability="sync")
+            return api.claim(claim_id)
         initial: ClaimState = {
             "claim_id": claim_id,
             "thread_id": thread_id,

@@ -1,9 +1,11 @@
 # Tech stack
 
-- `backend/`: FastAPI and SQLite. Every API operation has an `operation_id`, a one-line docstring and no optional inputs. Paying a claim is a separate operation that takes the amount.
-- `agent/`: LangChain's `create_agent` on OpenRouter, with one entry point that takes a claim id and a thread id. It reaches claims and its instructions only through the backend's API. It uses `openai/gpt-6-luna` with low reasoning effort by default, or the model in the environment variable `MODEL_NAME` if set, such as `openrouter/free`.
-- `dashboard/`: React, Vite and TypeScript.
-- `e2e/`: Playwright tests.
-- `data/`: the business data the backend starts from. The agent never sees `data/evals/`, which holds the answer key.
+- **Backend.** FastAPI serves the queue, claim evidence, payout calculator, instructions and claim operations. SQLAlchemy Core uses SQLite locally and the Supabase Postgres session pooler when `DATABASE_URL` is set. Every API operation has a unique `operation_id`, a one-line docstring and required inputs. The separate payment operation takes the amount and checks it against the recorded decision and sign-off.
+- **Agent.** A synchronous LangGraph `StateGraph` handles one claim through `run(claim_id, thread_id)`. Graph nodes record work, return refusals to the model, enforce a 30-call ceiling, interrupt for sign-off and pay an approved claim. The agent reads business records and instructions through the backend API. The queue agent uses LangChain's `create_agent`. The agent web service is the entry point for the CLI and sign-off notifications.
+- **Persistence.** The backend and synchronous Postgres checkpointer use the `undercover` schema. Each graph invocation uses `durability="sync"`. A file-backed SQLite checkpointer supports local development and offline restart tests. The backend's Postgres pool allows three connections and zero overflow. The agent service shares one checkpoint connection. Reseeding initializes both sets of tables and clears their records together.
+- **Model and tracing.** OpenRouter uses `openai/gpt-6-luna` with low reasoning effort by default. `MODEL_NAME` selects an alternative such as `openrouter/free`. Each claim invocation is traced to the Langfuse session `<claim_id>/<thread_id>` when the Langfuse keys are configured.
+- **Dashboard.** React, Vite and strict TypeScript provide the claims queue, evidence, payment status, activity timeline and read-only instructions. Brand fonts are served locally.
+- **Tests.** Pytest uses temporary SQLite databases and stub models. Vitest covers the dashboard. Playwright uses a separate backend and a recording agent stand-in on port 8003.
+- **Data.** The backend seeds business records from an explicit list under `data/`. Held-out claims and handler decisions in `data/evals/` stay outside the queue and the agent's context.
 
-Python 3.12 with uv, all in the root `pyproject.toml`. Node 26. The OpenRouter key is `OPENROUTER_API_KEY` in `.env`.
+Use Python 3.12 with uv and Node 26. Development reads `OPENROUTER_API_KEY`, `DATABASE_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` from the root `.env` file.

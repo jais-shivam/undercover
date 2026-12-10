@@ -3,11 +3,11 @@
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
-from sqlalchemy import Table, select
+from sqlalchemy import Table, func, select
 from sqlalchemy.engine import Connection
 
 from backend import database as db
-from backend.contracts import DecisionWrite, Step
+from backend.contracts import MAX_MODEL_CALLS, DecisionWrite, Step
 
 
 def now() -> str:
@@ -54,8 +54,36 @@ def list_claims(conn: Connection) -> list[dict]:
 
 
 def detail(conn: Connection, claim_id: str) -> dict:
-    row = claim_row(conn, claim_id)
-    record = row["record"]
+    claims = db.claims
+    policy = db.references.alias("policy")
+    customer = db.references.alias("customer")
+    joined = (
+        claims.join(policy, policy.c.key == claims.c.record["policy_id"].as_string())
+        .join(customer, customer.c.key == claims.c.record["customer_id"].as_string())
+        .outerjoin(db.decisions)
+        .outerjoin(db.signoffs)
+        .outerjoin(db.payments)
+    )
+    snapshot = (
+        select(
+            claims.c.record,
+            claims.c.status,
+            claims.c.attempts,
+            claims.c.thread_id,
+            policy.c.value.label("policy"),
+            customer.c.value.label("customer"),
+            db.decisions.c.value.label("decision"),
+            db.signoffs.c.value.label("sign_off"),
+            db.payments.c.value.label("payment"),
+        )
+        .select_from(joined)
+        .where(claims.c.claim_id == claim_id)
+    )
+    row = conn.execute(snapshot).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404, "Claim not found")
+    values = dict(row)
+    record = values.pop("record")
     query = (
         select(db.steps.c.thread_id, db.steps.c.message, db.steps.c.at)
         .where(db.steps.c.claim_id == claim_id)
@@ -63,14 +91,7 @@ def detail(conn: Connection, claim_id: str) -> dict:
     )
     return {
         **record,
-        "status": row["status"],
-        "attempts": row["attempts"],
-        "thread_id": row["thread_id"],
-        "policy": reference(conn, record["policy_id"]),
-        "customer": reference(conn, record["customer_id"]),
-        "decision": saved(conn, db.decisions, claim_id),
-        "sign_off": saved(conn, db.signoffs, claim_id),
-        "payment": saved(conn, db.payments, claim_id),
+        **values,
         "steps": [dict(r) for r in conn.execute(query).mappings()],
     }
 
@@ -119,6 +140,32 @@ def current(conn: Connection, claim_id: str, thread_id: str):
     if row["thread_id"] != thread_id:
         raise HTTPException(409, "This attempt is no longer current")
     return row
+
+
+def reserve_model_call(conn: Connection, claim_id: str, thread_id: str) -> int:
+    current(conn, claim_id, thread_id)
+    used = conn.execute(
+        select(func.count())
+        .select_from(db.steps)
+        .where(
+            db.steps.c.claim_id == claim_id,
+            db.steps.c.thread_id == thread_id,
+            db.steps.c.event_key.startswith("model/"),
+        )
+    ).scalar_one()
+    if used >= MAX_MODEL_CALLS:
+        raise HTTPException(409, "Claim reached the 30-model-call limit")
+    number = used + 1
+    timeline(
+        conn,
+        claim_id,
+        Step(
+            thread_id=thread_id,
+            event_key=f"model/{number}",
+            message=f"Reviewing the evidence (model call {number}).",
+        ),
+    )
+    return number
 
 
 def decide(conn: Connection, claim_id: str, body: DecisionWrite) -> None:

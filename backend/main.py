@@ -1,6 +1,6 @@
 """The UnderCover claims API."""
 
-from fastapi import BackgroundTasks, FastAPI
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 
 from backend import database as db
 from backend import records
@@ -23,9 +23,12 @@ def health() -> dict[str, str]:
 def payout(request: Calculation) -> dict:
     """Calculate a payout using the customer's policy and company approval limit."""
     with db.transaction() as conn:
+        policy = records.reference(conn, request.policy_id)
+        if not isinstance(policy, dict) or policy.get("policy_id") != request.policy_id:
+            raise HTTPException(404, "Policy not found")
         return calculate(
             request,
-            records.reference(conn, request.policy_id),
+            policy,
             records.reference(conn, "plans"),
             records.reference(conn, "company")["payout_approval_limit"],
         )
@@ -67,6 +70,13 @@ def start(claim_id: str, body: Attempt) -> dict:
     with db.transaction(write=True) as conn:
         records.start(conn, claim_id, body.thread_id)
         return records.detail(conn, claim_id)
+
+
+@app.post("/api/claims/{claim_id}/model-calls", operation_id="reserve_model_call")
+def model_call(claim_id: str, body: Attempt) -> dict[str, int]:
+    """Reserve and log one model call before the provider can receive it."""
+    with db.transaction(write=True) as conn:
+        return {"number": records.reserve_model_call(conn, claim_id, body.thread_id)}
 
 
 @app.post("/api/claims/{claim_id}/steps", operation_id="record_step")

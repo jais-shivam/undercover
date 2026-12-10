@@ -15,6 +15,8 @@ We want an AI agent, the UnderCover Agent, to work the queue the way a handler d
 - work out the payout when it approves
 - explain the decision in two or three sentences, along with the relevant section of the policy
 
+The agent saves each step as it works the queue. It pays an approval at or below the company limit. Above the limit, it keeps the decision and waits for a handler to sign off. Sign-off puts the claim back in progress. The agent then records the payment with the handler and sign-off time. A stopped run continues on the same thread and attempt when the agent next runs.
+
 Our goal is to handle claims straight through, as accurately as our handlers do.
 
 ## What the team needs to see

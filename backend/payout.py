@@ -26,7 +26,15 @@ class Line(BaseModel):
     )
     kind: Literal[
         "item", "electronics", "cash", "expense", "hotel", "meals_without_receipts"
-    ]
+    ] = Field(
+        description=(
+            "Use item for a belonging. Electronics are phones, tablets, laptops, "
+            "cameras and lenses, e-readers or smartwatches. Use cash for lost cash. "
+            "Use expense for receipted costs such as medical bills, meals, taxis, "
+            "fees or prepaid trip costs. Hotel and meals_without_receipts are "
+            "trip-delay allowances."
+        )
+    )
     nights: int = Field(ge=0, description="Hotel nights, zero for other lines")
     hours: float = Field(
         ge=0,

@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 
 import uvicorn
 from fastapi import BackgroundTasks, FastAPI, Request
+from fastapi.responses import JSONResponse
+from openai import APIStatusError
 
 from agent.worker import Worker
 from backend.database import checkpoints
@@ -21,6 +23,12 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="UnderCover Agent", lifespan=lifespan)
+
+
+@app.exception_handler(APIStatusError)
+def provider_error(request: Request, exc: APIStatusError) -> JSONResponse:
+    detail = f"OpenRouter returned HTTP {exc.status_code}. The queue run is saved."
+    return JSONResponse(status_code=exc.status_code, content={"detail": detail})
 
 
 @app.get("/health", operation_id="agent_health")

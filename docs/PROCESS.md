@@ -1,6 +1,6 @@
 # Process
 
-`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend and the dashboard.
+`uv sync` and `npm install` at the repo root install everything, including a git pre-commit hook. `npm run dev` starts the backend, dashboard and agent service. Its Python processes explicitly receive the root `.env` file when present.
 
 `npm run check` runs every check:
 
@@ -24,7 +24,7 @@ When asked to implement the plan, as in "Please implement the plan for the pilot
 
 1. Build it, with tests.
 2. Check every success criterion and fix whatever fails.
-3. Tick off its criteria in `docs/PLAN.md` and update `docs/STATUS.md`.
+3. Tick off its criteria in the approved plan (for durable state, `docs/PLAN_DURABLE.md`) and update `docs/STATUS.md`.
 4. Commit. The pre-commit hook runs the checks; if it fails, fix the problem and commit again.
 
 When the last phase is done, run `npm run check` and report the results.
@@ -40,3 +40,9 @@ When the last phase is done, run `npm run check` and report the results.
 - Never push.
 - Don't open `data/evals/` unless you're asked to.
 - Everything must work on Windows: write `package.json` scripts as `uv run` commands or `.mjs` files.
+
+## Durable-state checks
+
+Run `npm run check` with the development `.env` set aside and provider variables unset. Python exercises recovery against private SQLite files with stub models. Playwright starts a separate dashboard on 5174, backend on 8010 and agent receiver on 8003. The receiver reads the saved sign-off when notified. Restore the development environment after the check.
+
+For each independent real-model acceptance run, run `npm run seed` and use `uv run -m agent --limit 5`. To check a restart, stop the agent worker after a recorded step, restart the service and reissue the capped command on that same seeded batch. Compare its thread, attempt count and decision. Sign off a held claim on the dashboard and check the paid amount, handler and time within five seconds. Check the Langfuse session for traces on both sides of the pause. Sample `pg_stat_activity` through the read-only Supabase connector throughout the run and sign-off.

@@ -22,9 +22,7 @@ from pydantic import ValidationError
 
 from agent import api
 from agent.model import model
-from backend.contracts import Decision
-
-MAX_CALLS = 30
+from backend.contracts import MAX_MODEL_CALLS, Decision
 
 
 class ClaimState(TypedDict):
@@ -84,14 +82,22 @@ def call_model(
     state: ClaimState, config: RunnableConfig, *, llm: BaseChatModel | None
 ) -> dict:
     calls = state["calls"]
-    if calls >= MAX_CALLS:
+    if calls >= MAX_MODEL_CALLS:
         raise RuntimeError("Claim reached the 30-model-call limit")
-    log(state, f"model/{calls + 1}", f"Reviewed the evidence (model call {calls + 1}).")
+    reserved = api.change(
+        state["claim_id"], "model-calls", thread_id=state["thread_id"]
+    )
     bound = (llm or model()).bind_tools(
         [api.calculate_payout, submit_decision], parallel_tool_calls=False
     )
     reply = bound.invoke(list(state["messages"]), config)
-    return {"messages": [reply], "calls": calls + 1}
+    if isinstance(reply, AIMessage) and reply.invalid_tool_calls:
+        message = (
+            "Tool request refused: arguments contained incomplete or invalid JSON."
+        )
+        log(state, f"invalid/{reserved['number']}", message)
+        reply = AIMessage(content=message)
+    return {"messages": [reply], "calls": reserved["number"]}
 
 
 def tools_node(state: ClaimState, config: RunnableConfig) -> dict:
@@ -118,7 +124,9 @@ def tools_node(state: ClaimState, config: RunnableConfig) -> dict:
         )
     if not updates:
         updates.append(
-            HumanMessage("Use calculate_payout for approvals. Call submit_decision.")
+            HumanMessage(
+                "Use complete JSON. Calculate approvals, then call submit_decision."
+            )
         )
     return {"messages": updates, "proposed": proposal}
 
