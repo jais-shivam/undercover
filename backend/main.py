@@ -1,13 +1,16 @@
 """The UnderCover claims API."""
 
-from fastapi import FastAPI
+from fastapi import BackgroundTasks, FastAPI
 
 from backend import database as db
 from backend import records
 from backend.contracts import Attempt, DecisionWrite, Failure, Payment, SignOff, Step
+from backend.notify import notify
 from backend.payout import Calculation, calculate
+from backend.runs import router
 
 app = FastAPI(title="UnderCover")
+app.include_router(router)
 
 
 @app.get("/api/health", operation_id="health")
@@ -84,11 +87,14 @@ def decide(claim_id: str, body: DecisionWrite) -> dict:
 
 
 @app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off")
-def sign_off(claim_id: str, body: SignOff) -> dict:
+def sign_off(claim_id: str, body: SignOff, tasks: BackgroundTasks) -> dict:
     """Save the handler's sign-off on a held claim."""
     with db.transaction(write=True) as conn:
-        records.sign(conn, claim_id, body.handler_id)
-        return records.detail(conn, claim_id)
+        changed = records.sign(conn, claim_id, body.handler_id)
+        claim = records.detail(conn, claim_id)
+    if changed:
+        tasks.add_task(notify, claim_id)
+    return claim
 
 
 @app.post("/api/claims/{claim_id}/pay", operation_id="pay_claim")

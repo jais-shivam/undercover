@@ -46,10 +46,10 @@ Add a small agent web service at `UNDERCOVER_AGENT`, defaulting to `http://127.0
 | A saved sign-off and an unpaid approval | Read the sign-off from the backend. If the checkpoint is still before the wait, advance to it. Supply the saved sign-off to a pending interrupt, or continue to payment if the thread has passed the wait. |
 | An attempt that ended in an execution error | Record the failure and return the claim to waiting. Its next attempt gets a new thread and fresh state. |
 
-- [ ] The backend commits sign-off before notifying the service in the background. Test with the service slow and offline. Both requests return the saved in-progress claim promptly. After service restart, the next run pays the signed claim before taking new waiting work.
-- [ ] Serialize work on each thread. Exercise duplicate notifications, a sign-off arriving as the graph enters its interrupt, and a queue recovery racing a notification. Each case finishes with one decision and one payment. An unsigned hold stays paused.
-- [ ] In a stubbed, capped queue run, stop the worker after a saved step and recreate it. The next run finishes the same batch in order, with the same thread and attempt count, one decision per claim and five distinct claims worked. Repeat a stop after a decision or payment commits but before its checkpoint. Replay returns the recorded result. Inject a genuine execution error separately and verify that the next attempt increments the count and starts fresh.
-- [ ] `uv run -m agent` works the queue, `uv run -m agent CLM-1001` targets one claim and `uv run -m agent --limit 5` caps a queue run. Exercise all three with a stub model and verify recovery takes precedence over new work.
+- [x] The backend commits sign-off before notifying the service in the background. Test with the service slow and offline. Both requests return the saved in-progress claim promptly. After service restart, the next run pays the signed claim before taking new waiting work.
+- [x] Serialize work on each thread. Exercise duplicate notifications, a sign-off arriving as the graph enters its interrupt, and a queue recovery racing a notification. Each case finishes with one decision and one payment. An unsigned hold stays paused.
+- [x] In a stubbed, capped queue run, stop the worker after a saved step and recreate it. The next run finishes the same batch in order, with the same thread and attempt count, one decision per claim and five distinct claims worked. Repeat a stop after a decision or payment commits but before its checkpoint. Replay returns the recorded result. Inject a genuine execution error separately and verify that the next attempt increments the count and starts fresh.
+- [x] `uv run -m agent` works the queue, `uv run -m agent CLM-1001` targets one claim and `uv run -m agent --limit 5` caps a queue run. Exercise all three with a stub model and verify recovery takes precedence over new work.
 
 ## Phase 5 — Put sign-off on the handler dashboard
 
