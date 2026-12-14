@@ -1,17 +1,19 @@
 """The UnderCover claims API."""
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from typing import Annotated
+
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 
 from backend import database as db
 from backend import records
 from backend.agent_service import router as agent_service_router
+from backend.auth import current_handler, senior_handler
 from backend.contracts import (
     Attempt,
     DecisionWrite,
     Failure,
     ModelUsage,
     Payment,
-    SignOff,
     Step,
     WorkFinish,
     WorkStart,
@@ -29,6 +31,12 @@ app.include_router(agent_service_router)
 def health() -> dict[str, str]:
     """Check that the backend is running."""
     return {"status": "ok"}
+
+
+@app.get("/api/me", operation_id="get_current_handler")
+def me(handler: Annotated[dict, Depends(current_handler)]) -> dict:
+    """Return the handler signed in to the dashboard."""
+    return handler
 
 
 @app.post("/api/payouts/calculate", operation_id="calculate_payout")
@@ -134,10 +142,14 @@ def decide(claim_id: str, body: DecisionWrite) -> dict:
 
 
 @app.post("/api/claims/{claim_id}/sign-off", operation_id="sign_off")
-def sign_off(claim_id: str, body: SignOff, tasks: BackgroundTasks) -> dict:
+def sign_off(
+    claim_id: str,
+    tasks: BackgroundTasks,
+    handler: Annotated[dict, Depends(senior_handler)],
+) -> dict:
     """Save the handler's sign-off on a held claim."""
     with db.transaction(write=True) as conn:
-        changed = records.sign(conn, claim_id, body.handler_id)
+        changed = records.sign(conn, claim_id, handler)
         claim = records.detail(conn, claim_id)
     if changed:
         tasks.add_task(notify, claim_id)

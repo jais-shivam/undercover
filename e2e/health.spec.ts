@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { signIn } from "./auth";
 
 test("handler signs a held payout and the agent receives the committed sign-off", async ({
   page,
@@ -21,12 +22,11 @@ test("handler signs a held payout and the agent receives the committed sign-off"
     },
   });
   expect(decision.ok()).toBeTruthy();
-  await page.goto("/");
+  await signIn(page);
   await expect(
     page.getByRole("heading", { name: "Claims queue" }),
   ).toBeVisible();
   await page.getByRole("button", { name: /CLM-1003/ }).click();
-  await page.getByLabel("Signing handler").selectOption("HND-01");
   await page.getByRole("button", { name: "Sign off payout" }).click();
   await expect(
     page.getByText("Signed off by Dana Whitfield", { exact: true }),

@@ -2,13 +2,45 @@ import {
   cleanup,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import type { Session } from "@supabase/supabase-js";
 import { App } from "./App";
+import { AuthContext } from "./authContext";
+import type { AuthState } from "./authContext";
+import { useAuth } from "./authContext";
 import type { Claim, RunDetail } from "./claims";
+import { accessToken, setAccessToken } from "./session";
+
+const dana = {
+  handler_id: "HND-01",
+  name: "Dana Whitfield",
+  role: "Senior Claims Handler",
+  email: "dana.whitfield@undercover.example",
+  can_approve_over_limit: true,
+};
+
+function renderApp(overrides: Partial<AuthState> = {}) {
+  const state: AuthState = {
+    session: { access_token: "token" } as unknown as Session,
+    handler: dana,
+    loading: false,
+    configured: true,
+    signIn: vi.fn().mockResolvedValue(undefined),
+    signOut: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
+  };
+  render(
+    <AuthContext.Provider value={state}>
+      <App />
+    </AuthContext.Provider>,
+  );
+  return state;
+}
 
 const base: Claim = {
   claim_id: "CLM-1001",
@@ -173,11 +205,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("keeps the access token and requires an auth provider", () => {
+  setAccessToken("signed-in-token");
+  expect(accessToken()).toBe("signed-in-token");
+  expect(() => renderHook(() => useAuth())).toThrow(
+    "useAuth must be used inside AuthProvider",
+  );
+});
+
 it("signs off, displays in-progress work, then receives the payment", async () => {
   let claim = structuredClone(base);
   const handler = {
     handler_id: "HND-01",
     name: "Dana Whitfield",
+    role: "Senior Claims Handler",
+    email: "dana.whitfield@undercover.example",
     can_approve_over_limit: true,
   };
   const signOff = {
@@ -190,7 +232,6 @@ it("signs off, displays in-progress work, then receives the payment", async () =
     vi.fn((path: string) => {
       if (path === "/api/dispatch") return Promise.resolve(json({}, 404));
       if (path === "/api/claims") return Promise.resolve(json([claim]));
-      if (path === "/api/handlers") return Promise.resolve(json([handler]));
       if (path.endsWith("/sign-off")) {
         claim = { ...claim, status: "in_progress", sign_off: signOff };
         return Promise.resolve(json(claim));
@@ -198,14 +239,11 @@ it("signs off, displays in-progress work, then receives the payment", async () =
       return Promise.resolve(json(claim));
     }),
   );
-  render(<App />);
+  renderApp();
   const file = within(await screen.findByRole("article"));
   await file.findByText("The carrier confirmed the loss.");
   expect(file.getByText("Carrier report")).toBeDefined();
   expect(file.getByText("Waiting for handler sign-off.")).toBeDefined();
-  const select = file.getByLabelText("Signing handler");
-  await file.findByRole("option", { name: "Dana Whitfield" });
-  fireEvent.change(select, { target: { value: "HND-01" } });
   fireEvent.click(file.getByRole("button", { name: "Sign off payout" }));
   await file.findByText("In progress");
   expect(file.queryByRole("button", { name: "Sign off payout" })).toBeNull();
@@ -241,7 +279,7 @@ it("opens a status filter and the read-only instructions", async () => {
       return Promise.resolve(json(routes[path] ?? base));
     }),
   );
-  render(<App />);
+  renderApp();
   await screen.findByRole("button", { name: /CLM-1001/ });
   for (const label of [
     /^Waiting 0/,
@@ -271,7 +309,7 @@ it("lets a handler retry a failed queue request", async () => {
       return Promise.resolve(json([]));
     }),
   );
-  render(<App />);
+  renderApp();
   await screen.findByRole("alert");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("No claims in this queue.")).toBeDefined();
@@ -298,7 +336,7 @@ it("starts a dispatch with N and the model, then shows the run panel", async () 
       return Promise.resolve(json(base));
     }),
   );
-  render(<App />);
+  renderApp();
   fireEvent.change(screen.getByLabelText("Claim agents at once"), {
     target: { value: "5" },
   });
@@ -336,7 +374,7 @@ it("shows an unavailable agent service on the queue page", async () => {
       return Promise.resolve(json([]));
     }),
   );
-  render(<App />);
+  renderApp();
   fireEvent.click(screen.getByRole("button", { name: "Start dispatch" }));
   expect(
     await screen.findByText("The agent service is not running"),
@@ -368,7 +406,7 @@ it("starts an evaluation and shows every measure, misses and claim links", async
       return Promise.resolve(json(base));
     }),
   );
-  render(<App />);
+  renderApp();
   fireEvent.click(screen.getByRole("button", { name: "Scoreboard" }));
   await screen.findByText("Decision accuracy");
   fireEvent.change(screen.getByLabelText("Evaluation agents at once"), {
@@ -400,5 +438,78 @@ it("starts an evaluation and shows every measure, misses and claim links", async
   );
   await screen.findByRole("heading", { name: "Claims queue" });
   expect(await screen.findByText(/This is an evaluation copy/)).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Sign off payout" })).toBeNull();
+});
+
+it("submits a successful sign-in", async () => {
+  const signIn = vi.fn().mockResolvedValue(undefined);
+  renderApp({ session: null, handler: null, signIn });
+  fireEvent.change(screen.getByLabelText("Email address"), {
+    target: { value: "dana.whitfield@undercover.example" },
+  });
+  fireEvent.change(screen.getByLabelText("Password"), {
+    target: { value: "correct" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await waitFor(() => {
+    expect(signIn).toHaveBeenCalledWith(
+      "dana.whitfield@undercover.example",
+      "correct",
+    );
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("reports a failed sign-in", async () => {
+  const signIn = vi.fn().mockRejectedValue(new Error("Invalid credentials"));
+  const state = renderApp({ session: null, handler: null, signIn });
+  fireEvent.change(screen.getByLabelText("Email address"), {
+    target: { value: "dana.whitfield@undercover.example" },
+  });
+  fireEvent.change(screen.getByLabelText("Password"), {
+    target: { value: "wrong" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await waitFor(() => {
+    expect(signIn).toHaveBeenCalledWith(
+      "dana.whitfield@undercover.example",
+      "wrong",
+    );
+  });
+  expect(await screen.findByText("Invalid credentials")).toBeDefined();
+  expect(screen.getByLabelText("Email address")).toBeDefined();
+  expect(state.signOut).not.toHaveBeenCalled();
+});
+
+it("shows the signed-in handler and signs out", async () => {
+  const state = renderApp();
+  expect(await screen.findByText("Dana Whitfield")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await waitFor(() => {
+    expect(state.signOut).toHaveBeenCalled();
+  });
+});
+
+it("explains that a non-senior handler cannot sign off a held payout", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((path: string) => {
+      if (path === "/api/dispatch") return Promise.resolve(json({}, 404));
+      if (path === "/api/claims") return Promise.resolve(json([base]));
+      return Promise.resolve(json(base));
+    }),
+  );
+  renderApp({
+    handler: {
+      handler_id: "HND-02",
+      name: "Marcus Oyelaran",
+      role: "Claims Handler",
+      email: "marcus.oyelaran@undercover.example",
+      can_approve_over_limit: false,
+    },
+  });
+  expect(
+    await screen.findByText(/Only a handler authorized to approve/),
+  ).toBeDefined();
   expect(screen.queryByRole("button", { name: "Sign off payout" })).toBeNull();
 });

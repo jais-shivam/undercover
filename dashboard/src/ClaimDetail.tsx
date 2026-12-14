@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useAuth } from "./authContext";
 import {
   dateTime,
   money,
@@ -7,7 +8,7 @@ import {
   useResource,
   words,
 } from "./claims";
-import type { Claim, Handler } from "./claims";
+import type { Claim } from "./claims";
 
 function SignOffForm({
   claim,
@@ -16,8 +17,7 @@ function SignOffForm({
   readonly claim: Claim;
   readonly onSaved: (claim: Claim) => void;
 }) {
-  const handlers = useResource<Handler[]>("handlers");
-  const [handler, setHandler] = useState("");
+  const { handler } = useAuth();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   async function sign() {
@@ -27,8 +27,6 @@ function SignOffForm({
       onSaved(
         await readApi<Claim>("claims/" + claim.claim_id + "/sign-off", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ handler_id: handler }),
         }),
       );
     } catch {
@@ -38,43 +36,22 @@ function SignOffForm({
   }
   return (
     <div className="sign-form">
-      <label>
-        Signing handler
-        <select
-          value={handler}
-          onChange={(e) => {
-            setHandler(e.target.value);
-          }}
-        >
-          <option value="">Choose a handler</option>
-          {handlers.value
-            ?.filter((h) => h.can_approve_over_limit)
-            .map((h) => (
-              <option key={h.handler_id} value={h.handler_id}>
-                {h.name}
-              </option>
-            ))}
-        </select>
-      </label>
-      <button
-        type="button"
-        className="primary"
-        disabled={busy || !handler}
-        onClick={() => {
-          void sign();
-        }}
-      >
-        Sign off payout
-      </button>
-      {handlers.error && (
+      {handler?.can_approve_over_limit ? (
         <button
           type="button"
+          className="primary"
+          disabled={busy}
           onClick={() => {
-            handlers.refresh();
+            void sign();
           }}
         >
-          Retry loading handlers
+          Sign off payout
         </button>
+      ) : (
+        <p className="permission-note">
+          Only a handler authorized to approve payouts over the company limit
+          can sign off this payout.
+        </p>
       )}
       {failed && (
         <p role="alert">Sign-off could not be saved. Please try again.</p>

@@ -1,10 +1,12 @@
 """Forward dashboard starts to the separate agent service."""
 
 import os
+from typing import Annotated
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
+from backend.auth import current_handler
 from backend.contracts import DispatchStart, EvaluationStart
 from backend.notify import DEFAULT_AGENT
 
@@ -25,12 +27,16 @@ def forward(path: str, body: DispatchStart) -> dict:
 
 
 @router.post("/dispatches", operation_id="start_dispatch", status_code=202)
-def dispatch(body: DispatchStart) -> dict:
+def dispatch(
+    body: DispatchStart, handler: Annotated[dict, Depends(current_handler)]
+) -> dict:
     """Ask the agent service to start a dispatch."""
     return forward("/dispatches", body)
 
 
 @router.post("/evaluations", operation_id="start_evaluation", status_code=202)
-def evaluation(body: EvaluationStart) -> dict:
+def evaluation(
+    body: EvaluationStart, handler: Annotated[dict, Depends(current_handler)]
+) -> dict:
     """Ask the agent service to start an evaluation."""
     return forward("/evaluations", body)

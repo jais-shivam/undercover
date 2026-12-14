@@ -42,6 +42,9 @@ def test_reseed():
     assert claim["steps"] == []
     assert client.get("/api/instructions").json()["wording"]
     assert len(client.get("/api/handlers").json()) == 3
+    assert [
+        row["can_approve_over_limit"] for row in client.get("/api/handlers").json()
+    ] == [True, False, False]
     assert client.get("/api/claims/absent").status_code == 404
 
 
@@ -61,19 +64,10 @@ def test_concurrent_approval_and_payment():
     )
     for amount in [1000, 1000.01]:
         assert client.post(CLAIM + "/pay", json={"amount": amount}).status_code == 409
-    assert (
-        client.post(CLAIM + "/sign-off", json={"handler_id": "invalid"}).status_code
-        == 422
-    )
-    signed = client.post(CLAIM + "/sign-off", json={"handler_id": "HND-01"}).json()
+    signed = client.post(CLAIM + "/sign-off").json()
     assert signed["status"] == "in_progress"
     assert signed["payment"] is None
-    assert (
-        client.post(CLAIM + "/sign-off", json={"handler_id": "HND-02"}).json()[
-            "sign_off"
-        ]
-        == signed["sign_off"]
-    )
+    assert client.post(CLAIM + "/sign-off").json()["sign_off"] == signed["sign_off"]
 
     def pay(_):
         return client.post(CLAIM + "/pay", json={"amount": 1000.01}).json()
@@ -111,10 +105,7 @@ def test_decisions(outcome, amount, status):
             client.post(CLAIM + "/pay", json={"amount": amount}).json()["status"]
             == "decided"
         )
-    assert (
-        client.post(CLAIM + "/sign-off", json={"handler_id": "HND-01"}).status_code
-        == 409
-    )
+    assert client.post(CLAIM + "/sign-off").status_code == 409
 
 
 def test_openapi():

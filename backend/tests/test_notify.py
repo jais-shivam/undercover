@@ -5,7 +5,7 @@ import httpx
 from fastapi import BackgroundTasks
 
 from backend import main
-from backend.contracts import Attempt, Decision, DecisionWrite, SignOff
+from backend.contracts import Attempt, Decision, DecisionWrite
 from backend.notify import notify
 
 
@@ -26,7 +26,15 @@ def test_notification_only_after_commit(monkeypatch):
 
     monkeypatch.setattr(httpx, "post", unreachable)
     monkeypatch.setattr(main, "notify", notify)
-    result = main.sign_off(claim_id, SignOff(handler_id="HND-01"), tasks)
+    result = main.sign_off(
+        claim_id,
+        tasks,
+        {
+            "handler_id": "HND-01",
+            "name": "Dana Whitfield",
+            "can_approve_over_limit": True,
+        },
+    )
     assert result["status"] == "in_progress"
     assert not called.is_set()
     assert len(tasks.tasks) == 1

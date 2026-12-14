@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { accessToken } from "./session";
 
 export const statuses = {
   waiting: "Waiting",
@@ -27,6 +28,8 @@ interface Approval {
 export interface Handler {
   handler_id: string;
   name: string;
+  role: string;
+  email: string;
   can_approve_over_limit: boolean;
 }
 export interface Claim extends Summary {
@@ -141,7 +144,10 @@ export async function readApi<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
-  const reply = await fetch("/api/" + path, options);
+  const headers = new Headers(options.headers);
+  const token = accessToken();
+  if (token) headers.set("Authorization", "Bearer " + token);
+  const reply = await fetch("/api/" + path, { ...options, headers });
   if (!reply.ok) {
     let message = "The request could not be completed.";
     try {

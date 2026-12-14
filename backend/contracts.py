@@ -29,10 +29,6 @@ class Payment(BaseModel):
     amount: Money
 
 
-class SignOff(BaseModel):
-    handler_id: Text
-
-
 class Step(Attempt):
     event_key: Text
     message: Text

@@ -1,15 +1,101 @@
 """Isolated Playwright backend and recording sign-off receiver."""
 
+import base64
 import os
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import httpx
+import jwt
 import uvicorn
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from backend.seed import seed
+
+DASHBOARD = "http://127.0.0.1:5174"
+PASSWORD = "test-password"
+
+auth_app = FastAPI()
+auth_app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[DASHBOARD],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+auth_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+auth_public = auth_key.public_key().public_numbers()
+
+
+def encoded(number: int) -> str:
+    data = number.to_bytes((number.bit_length() + 7) // 8, "big")
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+@auth_app.get("/auth/v1/.well-known/jwks.json")
+def jwks() -> dict:
+    return {
+        "keys": [
+            {
+                "kty": "RSA",
+                "kid": "e2e",
+                "use": "sig",
+                "alg": "RS256",
+                "n": encoded(auth_public.n),
+                "e": encoded(auth_public.e),
+            }
+        ]
+    }
+
+
+@auth_app.post("/auth/v1/token")
+def token(body: dict) -> dict:
+    email = body.get("email", "")
+    if not email or not body.get("password"):
+        return JSONResponse(
+            status_code=400,
+            content={"error": "invalid_grant", "error_description": "Invalid credentials"},
+        )
+    now = datetime.now(UTC)
+    access = jwt.encode(
+        {
+            "sub": email,
+            "email": email,
+            "aud": "authenticated",
+            "iat": now,
+            "exp": now + timedelta(hours=1),
+        },
+        auth_key,
+        algorithm="RS256",
+        headers={"kid": "e2e"},
+    )
+    user = {
+        "id": email,
+        "aud": "authenticated",
+        "email": email,
+        "email_confirmed_at": now.isoformat(),
+        "app_metadata": {},
+        "user_metadata": {},
+        "created_at": now.isoformat(),
+    }
+    return {
+        "access_token": access,
+        "token_type": "bearer",
+        "expires_in": 3600,
+        "expires_at": int(now.timestamp()) + 3600,
+        "refresh_token": "e2e-refresh",
+        "user": user,
+    }
+
+
+@auth_app.get("/auth/v1/user")
+def user() -> dict:
+    return {"id": "e2e", "aud": "authenticated"}
+
 
 receiver = FastAPI()
 notifications = []
@@ -55,12 +141,15 @@ def evaluation(body: dict):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "receiver":
+    if sys.argv[1] == "auth":
+        uvicorn.run(auth_app, host="127.0.0.1", port=8004)
+    elif sys.argv[1] == "receiver":
         uvicorn.run(receiver, host="127.0.0.1", port=8003)
     else:
         with TemporaryDirectory() as folder:
             os.environ.pop("DATABASE_URL", None)
             os.environ["UNDERCOVER_SQLITE"] = str(Path(folder) / "claims.sqlite3")
             os.environ["UNDERCOVER_AGENT"] = "http://127.0.0.1:8003"
+            os.environ["VITE_SUPABASE_URL"] = "http://127.0.0.1:8004"
             seed()
             uvicorn.run("backend.main:app", host="127.0.0.1", port=8010)

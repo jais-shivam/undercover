@@ -28,12 +28,12 @@ Use the current staged Week 2 Day 4 work as the baseline. Commit that work befor
 
 Add the sign-in screen, browser session handling, a signed-in header with sign-out, and a reusable signed-in handler context. Replace handler selection in `SignOffForm` with the authenticated handler. Add backend bearer-token verification and role checks. Every page renders only inside a valid session; the UI explains unavailable senior actions before the backend also refuses them.
 
-- [ ] Seeded handlers include email and the corrected over-limit permissions.
-- [ ] Missing, malformed, expired, or wrong-audience tokens are refused; an email with no matching handler is refused.
-- [ ] Marcus can start a dispatch and evaluation but cannot sign off an over-limit payout, change settings, review a round, or stop a round.
-- [ ] Dana can sign off; the saved sign-off contains Dana's ID and name with no body-supplied handler ID.
-- [ ] Dashboard tests cover signed-out, failed sign-in, successful sign-in, header identity, and sign-out.
-- [ ] End-to-end auth uses a local stand-in that issues asymmetric tokens, serves JWKS, and handles browser CORS.
+- [x] Seeded handlers include email and the corrected over-limit permissions.
+- [x] Missing, malformed, expired, or wrong-audience tokens are refused; an email with no matching handler is refused.
+- [x] Marcus can start a dispatch and evaluation but cannot sign off an over-limit payout, change settings, review a round, or stop a round.
+- [x] Dana can sign off; the saved sign-off contains Dana's ID and name with no body-supplied handler ID.
+- [x] Dashboard tests cover signed-out, failed sign-in, successful sign-in, header identity, and sign-out.
+- [x] End-to-end auth uses a local stand-in that issues asymmetric tokens, serves JWKS, and handles browser CORS.
 
 ## Phase 2 - Configuration versions, settings and run attribution
 

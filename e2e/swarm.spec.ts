@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { signIn } from "./auth";
 
 test.describe.configure({ mode: "serial" });
 
@@ -6,7 +7,7 @@ test("starts a dispatch and an evaluation through the dashboard", async ({
   page,
   request,
 }) => {
-  await page.goto("/");
+  await signIn(page);
   await page.getByLabel("Claim agents at once").fill("4");
   await page.getByLabel("Model").selectOption("openrouter/free");
   await page.getByRole("button", { name: "Start dispatch" }).click();
@@ -95,7 +96,7 @@ test("an evaluation played through the API appears on the scoreboard", async ({
   ).json()) as unknown[];
   expect(after).toHaveLength(before.length);
 
-  await page.goto("/");
+  await signIn(page);
   await page.getByRole("button", { name: "Scoreboard" }).click();
   const panel = page.getByLabel("Evaluation " + run.run_id);
   await expect(panel).toBeVisible();

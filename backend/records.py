@@ -213,7 +213,7 @@ def decide(conn: Connection, claim_id: str, body: DecisionWrite) -> None:
         )
 
 
-def sign(conn: Connection, claim_id: str, handler_id: str) -> bool:
+def sign(conn: Connection, claim_id: str, handler: dict) -> bool:
     row = claim_row(conn, claim_id, lock=True)
     if row["source_claim_id"]:
         raise HTTPException(409, "An evaluation copy cannot be signed off")
@@ -221,18 +221,13 @@ def sign(conn: Connection, claim_id: str, handler_id: str) -> bool:
         return False
     if row["status"] != "waiting_for_sign_off":
         raise HTTPException(409, "This claim is not waiting for sign-off")
-    handlers = reference(conn, "handlers")
-    handler = next(
-        (
-            h
-            for h in handlers
-            if h["handler_id"] == handler_id and h["can_approve_over_limit"]
-        ),
-        None,
-    )
-    if handler is None:
-        raise HTTPException(422, "Choose a handler authorized to sign off")
-    value = {"handler_id": handler_id, "handler": handler["name"], "signed_at": now()}
+    if not handler["can_approve_over_limit"]:
+        raise HTTPException(403, "Only a senior handler can sign off this payout")
+    value = {
+        "handler_id": handler["handler_id"],
+        "handler": handler["name"],
+        "signed_at": now(),
+    }
     conn.execute(db.signoffs.insert().values(claim_id=claim_id, value=value))
     update(conn, claim_id, status="in_progress")
     timeline(

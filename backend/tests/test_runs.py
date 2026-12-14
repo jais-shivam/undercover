@@ -154,12 +154,7 @@ def test_evaluation_copies_are_isolated_and_checkpoints_are_cleared(monkeypatch)
     monkeypatch.setattr(agent_api, "backend", lambda: client)
     held = agent_main.run(copy_id, "eval-thread", stub(decision(1200)))
     assert held["status"] == "waiting_for_sign_off"
-    assert (
-        client.post(
-            f"/api/claims/{copy_id}/sign-off", json={"handler_id": "HND-01"}
-        ).status_code
-        == 409
-    )
+    assert client.post(f"/api/claims/{copy_id}/sign-off").status_code == 409
     detail = client.post(f"/api/runs/{run_id}/finish").json()
     assert detail["status"] == "finished"
     assert detail["summary"]["waiting_for_sign_off"] == [copy_id]

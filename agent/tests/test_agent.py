@@ -35,7 +35,7 @@ def test_hold_and_resume():
     assert result["status"] == "waiting_for_sign_off"
     assert result["payment"] is None
     assert main.run(CLAIM, "other", stub())["thread_id"] == "one"
-    signed = api.change(CLAIM, "sign-off", handler_id="HND-01")
+    signed = api.request("POST", f"claims/{CLAIM}/sign-off", {})
     paid = main.run(CLAIM, "one", stub())
     assert paid["payment"]["sign_off"] == signed["sign_off"]
     assert main.run(CLAIM, "one", stub())["payment"] == paid["payment"]
@@ -109,7 +109,7 @@ def test_model_usage_cost_is_stored(monkeypatch):
 
 def test_work_time_excludes_the_sign_off_wait():
     main.run(CLAIM, "one", stub(decision()))
-    api.change(CLAIM, "sign-off", handler_id="HND-01")
+    api.request("POST", f"claims/{CLAIM}/sign-off", {})
     with db.transaction() as conn:
         assert conn.scalar(select(func.count()).select_from(db.claim_work)) == 1
     main.run(CLAIM, "one", stub())

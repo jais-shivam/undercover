@@ -43,7 +43,7 @@ def test_traces_on_start_and_resume(monkeypatch):
         paid_by_others=0,
     )
     main.run("CLM-1001", "one", stub(calc, decision()))
-    api.change("CLM-1001", "sign-off", handler_id="HND-01")
+    api.request("POST", "claims/CLM-1001/sign-off", {})
     main.run("CLM-1001", "one", stub())
     main.run("CLM-1002", "two", stub(decision(0, "decline")))
     assert recorder.sessions == ["CLM-1001/one", "CLM-1001/one", "CLM-1002/two"]

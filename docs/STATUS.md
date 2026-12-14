@@ -15,6 +15,8 @@ npm run dev
 
 Open the dashboard at `http://localhost:5173`. The backend listens on `http://127.0.0.1:8000` and the agent service on `http://127.0.0.1:8002`. Stop the development services with Ctrl+C.
 
+Handlers sign in with their Supabase account. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in the root `.env`, and create Dana Whitfield, Marcus Oyelaran and Priya Raman in Supabase with sign-ups disabled. The backend verifies the bearer token against the project's JWKS and resolves the handler by email.
+
 `npm run seed` rebuilds the product tables, restores the 25 queue claims and both evaluation sets, empties runs and the Scoreboard, and clears checkpoints. Seed once before a fresh acceptance run. Preserve the seeded database when testing a restart.
 
 The seed and development commands read the root `.env` file when present. Set `DATABASE_URL` to the Supabase **session pooler** connection string to use the `undercover` schema. With the variable absent, records and checkpoints use the local `undercover.sqlite3` file. `UNDERCOVER_SQLITE` selects another local file.

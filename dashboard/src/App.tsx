@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { LoginScreen } from "./auth";
+import { useAuth } from "./authContext";
 import { ClaimDetail } from "./ClaimDetail";
 import {
   ApiError,
@@ -265,6 +267,7 @@ function Queue({
 }
 
 export function App() {
+  const { session, handler, loading, signOut } = useAuth();
   const [page, setPage] = useState<"queue" | "scoreboard" | "instructions">(
     "queue",
   );
@@ -273,6 +276,9 @@ export function App() {
     setFocusClaim(claimId);
     setPage("queue");
   }
+  if (loading)
+    return <main className="login-page">Loading the workspace...</main>;
+  if (!session) return <LoginScreen />;
   return (
     <>
       <header className="mast">
@@ -312,6 +318,19 @@ export function App() {
               Agent instructions
             </button>
           </nav>
+          {handler && (
+            <div className="signed-in">
+              <span>{handler.name}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  void signOut();
+                }}
+              >
+                Sign out
+              </button>
+            </div>
+          )}
         </div>
       </header>
       {page === "queue" && (
