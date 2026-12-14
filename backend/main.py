@@ -4,13 +4,25 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException
 
 from backend import database as db
 from backend import records
-from backend.contracts import Attempt, DecisionWrite, Failure, Payment, SignOff, Step
+from backend.agent_service import router as agent_service_router
+from backend.contracts import (
+    Attempt,
+    DecisionWrite,
+    Failure,
+    ModelUsage,
+    Payment,
+    SignOff,
+    Step,
+    WorkFinish,
+    WorkStart,
+)
 from backend.notify import notify
 from backend.payout import Calculation, calculate
 from backend.runs import router
 
 app = FastAPI(title="UnderCover")
 app.include_router(router)
+app.include_router(agent_service_router)
 
 
 @app.get("/api/health", operation_id="health")
@@ -77,6 +89,31 @@ def model_call(claim_id: str, body: Attempt) -> dict[str, int]:
     """Reserve and log one model call before the provider can receive it."""
     with db.transaction(write=True) as conn:
         return {"number": records.reserve_model_call(conn, claim_id, body.thread_id)}
+
+
+@app.post("/api/claims/{claim_id}/model-usage", operation_id="record_model_usage")
+def model_usage(claim_id: str, body: ModelUsage) -> dict:
+    """Record one model reply's tokens and reported cost."""
+    with db.transaction(write=True) as conn:
+        records.record_model_usage(conn, claim_id, body)
+    return {"recorded": True}
+
+
+@app.post("/api/claims/{claim_id}/work-start", operation_id="start_claim_work")
+def work_start(claim_id: str, body: WorkStart) -> dict[str, int]:
+    """Start timing one invocation of the claim agent."""
+    with db.transaction(write=True) as conn:
+        return {
+            "work_id": records.start_work(conn, claim_id, body.thread_id, body.run_id)
+        }
+
+
+@app.post("/api/claims/{claim_id}/work-finish", operation_id="finish_claim_work")
+def work_finish(claim_id: str, body: WorkFinish) -> dict:
+    """Finish timing one claim-agent invocation, including failures."""
+    with db.transaction(write=True) as conn:
+        records.finish_work(conn, claim_id, body.work_id)
+    return {"recorded": True}
 
 
 @app.post("/api/claims/{claim_id}/steps", operation_id="record_step")

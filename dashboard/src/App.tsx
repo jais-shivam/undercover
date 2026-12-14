@@ -1,7 +1,17 @@
 import { useState } from "react";
 import { ClaimDetail } from "./ClaimDetail";
-import { money, statuses, useResource } from "./claims";
-import type { Status, Summary } from "./claims";
+import {
+  ApiError,
+  effortFor,
+  money,
+  readApi,
+  statuses,
+  useResource,
+} from "./claims";
+import type { RunDetail, Status, Summary } from "./claims";
+import { ModelSelect } from "./ModelSelect";
+import { RunPanel } from "./RunPanel";
+import { Scoreboard } from "./Scoreboard";
 import "./style.css";
 
 function Instructions() {
@@ -42,14 +52,130 @@ function Instructions() {
   );
 }
 
-function Queue() {
+function Metrics({
+  claims,
+  filter,
+  onChoose,
+}: {
+  readonly claims?: Summary[];
+  readonly filter: Status | "all";
+  readonly onChoose: (status: Status | "all") => void;
+}) {
+  return (
+    <div className="metrics" aria-label="Filter claims by status">
+      {(Object.keys(statuses) as Status[]).map((status) => {
+        const count = claims?.filter((c) => c.status === status).length ?? "—";
+        return (
+          <button
+            type="button"
+            className={"metric " + status}
+            aria-label={statuses[status] + " " + String(count)}
+            aria-pressed={filter === status}
+            key={status}
+            onClick={() => {
+              onChoose(filter === status ? "all" : status);
+            }}
+          >
+            <span>
+              <i aria-hidden="true" />
+              {statuses[status]}
+            </span>
+            <strong>{count}</strong>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function StartDispatch({
+  running,
+  onStarted,
+}: {
+  readonly running: boolean;
+  readonly onStarted: () => void;
+}) {
+  const [n, setN] = useState(3);
+  const [model, setModel] = useState("openai/gpt-6-luna");
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState("");
+  async function start() {
+    setStarting(true);
+    setError("");
+    try {
+      await readApi("dispatches", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          n,
+          model,
+          reasoning_effort: effortFor(model),
+        }),
+      });
+      onStarted();
+    } catch (cause) {
+      setError(
+        cause instanceof ApiError
+          ? cause.message
+          : "The dispatch could not be started.",
+      );
+    } finally {
+      setStarting(false);
+    }
+  }
+  let label = "Start dispatch";
+  if (running) label = "Dispatch running";
+  else if (starting) label = "Starting…";
+  return (
+    <section className="panel start-controls" aria-label="Start a dispatch">
+      <label>
+        Claim agents at once
+        <input
+          type="number"
+          min={1}
+          max={25}
+          value={n}
+          onChange={(event) => {
+            setN(Number(event.target.value));
+          }}
+        />
+      </label>
+      <ModelSelect
+        value={model}
+        onChange={(value) => {
+          setModel(value);
+        }}
+      />
+      <button
+        type="button"
+        className="primary"
+        disabled={starting || running || n < 1 || n > 25}
+        onClick={() => {
+          void start();
+        }}
+      >
+        {label}
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}
+
+function Queue({
+  initialClaim,
+  onOpen,
+}: {
+  readonly initialClaim?: string;
+  readonly onOpen: (claimId: string) => void;
+}) {
   const {
     value: claims,
     error,
     refresh,
   } = useResource<Summary[]>("claims", 1800);
   const [filter, setFilter] = useState<Status | "all">("all");
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | undefined>(initialClaim);
+  const run = useResource<RunDetail>("dispatch", 1200);
   const visible = (claims ?? []).filter(
     (c) => filter === "all" || c.status === filter,
   );
@@ -62,30 +188,7 @@ function Queue() {
   return (
     <main className="workspace">
       <h1>Claims queue</h1>
-      <div className="metrics" aria-label="Filter claims by status">
-        {(Object.keys(statuses) as Status[]).map((status) => {
-          const count =
-            claims?.filter((c) => c.status === status).length ?? "—";
-          return (
-            <button
-              type="button"
-              className={"metric " + status}
-              aria-label={statuses[status] + " " + String(count)}
-              aria-pressed={filter === status}
-              key={status}
-              onClick={() => {
-                choose(filter === status ? "all" : status);
-              }}
-            >
-              <span>
-                <i aria-hidden="true" />
-                {statuses[status]}
-              </span>
-              <strong>{count}</strong>
-            </button>
-          );
-        })}
-      </div>
+      <Metrics claims={claims} filter={filter} onChoose={choose} />
       {error && (
         <p role="alert">
           Unable to load the queue.{" "}
@@ -99,6 +202,14 @@ function Queue() {
           </button>
         </p>
       )}
+      <StartDispatch
+        running={run.value?.status === "running"}
+        onStarted={() => {
+          run.refresh();
+          refresh();
+        }}
+      />
+      <RunPanel run={run.value} error={run.error} onOpen={onOpen} />
       <div className="desk">
         <aside className="queue panel" aria-label="Claims">
           <div className="queue-title">
@@ -154,7 +265,14 @@ function Queue() {
 }
 
 export function App() {
-  const [page, setPage] = useState<"queue" | "instructions">("queue");
+  const [page, setPage] = useState<"queue" | "scoreboard" | "instructions">(
+    "queue",
+  );
+  const [focusClaim, setFocusClaim] = useState<string>();
+  function openClaim(claimId: string) {
+    setFocusClaim(claimId);
+    setPage("queue");
+  }
   return (
     <>
       <header className="mast">
@@ -166,6 +284,15 @@ export function App() {
             UnderCover
           </div>
           <nav aria-label="Workspace">
+            <button
+              type="button"
+              aria-current={page === "scoreboard" ? "page" : undefined}
+              onClick={() => {
+                setPage("scoreboard");
+              }}
+            >
+              Scoreboard
+            </button>
             <button
               type="button"
               aria-current={page === "queue" ? "page" : undefined}
@@ -187,7 +314,15 @@ export function App() {
           </nav>
         </div>
       </header>
-      {page === "queue" ? <Queue /> : <Instructions />}
+      {page === "queue" && (
+        <Queue
+          key={focusClaim ?? "queue"}
+          initialClaim={focusClaim}
+          onOpen={openClaim}
+        />
+      )}
+      {page === "scoreboard" && <Scoreboard onOpen={openClaim} />}
+      {page === "instructions" && <Instructions />}
     </>
   );
 }

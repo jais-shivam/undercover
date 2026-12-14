@@ -1,48 +1,76 @@
-"""Run the queue in order and serialize starts and resumes for each claim."""
+"""Work one claim or a dispatched swarm of claims."""
 
 from collections import defaultdict
 from threading import Lock
 from uuid import uuid4
 
-from langchain.agents import create_agent
-from langchain.agents.middleware import wrap_model_call
+from langchain_core.exceptions import ModelRateLimitError, ModelTimeoutError
 from langchain_core.language_models import BaseChatModel
-from langchain_core.tools import tool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from agent import api
-from agent.main import continue_claim, run
-from agent.model import model
+from agent.dispatcher import dispatch as run_dispatcher
+from agent.main import RunContext, continue_claim, run
+from agent.model import model, resolve
 
-
-@wrap_model_call
-def dispatch(request, handler):
-    return handler(request.override(tool_choice="work_queue"))
+MODEL_ERRORS = (ModelRateLimitError, ModelTimeoutError)
 
 
 class Worker:
+    """Share checkpoint connections while serializing work on each claim."""
+
     def __init__(
         self,
-        saver: BaseCheckpointSaver,
+        saver: BaseCheckpointSaver | None = None,
         llm: BaseChatModel | None = None,
-        queue_llm: BaseChatModel | None = None,
+        *,
+        saver_factory=None,
+        llm_factory=None,
     ):
         self.saver = saver
         self.llm = llm
-        self.queue_llm = queue_llm
+        self.saver_factory = saver_factory or (lambda: saver)
+        self.llm_factory = llm_factory or model
         self.claim_locks = defaultdict(Lock)
-        self.queue_lock = Lock()
+        self.run_lock = Lock()
+        self.resuming: set[str] = set()
 
-    def work(self, claim_id: str, *, signed_only: bool = False) -> dict:
+    def work(
+        self,
+        claim_id: str,
+        *,
+        run_id: str | None = None,
+        llm: BaseChatModel | None = None,
+        model_name: str | None = None,
+        signed_only: bool = False,
+    ) -> dict:
+        """Continue or start one claim and record failures other than model waits."""
         with self.claim_locks[claim_id]:
             row = api.claim(claim_id)
+            if row["status"] in ("decided", "waiting_for_sign_off"):
+                return row
             if signed_only and (not row["sign_off"] or row["payment"]):
                 return row
             thread = row["thread_id"] or uuid4().hex
+            model_name = model_name or resolve()[0]
+            context = RunContext(run_id=run_id, model_name=model_name)
             try:
                 if row["thread_id"] and row["status"] != "waiting":
-                    return continue_claim(row, self.llm, self.saver)
-                return run(claim_id, thread, self.llm, saver=self.saver)
+                    return continue_claim(
+                        row,
+                        llm or self.llm,
+                        self.saver_factory(),
+                        context=context,
+                    )
+                return run(
+                    claim_id,
+                    thread,
+                    llm or self.llm,
+                    saver=self.saver_factory(),
+                    context=context,
+                )
+            except MODEL_ERRORS:
+                raise
             except Exception as exc:
                 message = f"Execution failed ({type(exc).__name__})."
                 failed = api.change(
@@ -50,72 +78,50 @@ class Worker:
                 )
                 return {**failed, "error": message}
 
-    def recover(self, excluded: list[str]) -> None:
-        for row in api.request("GET", "claims"):
-            if row["status"] == "in_progress" and row["claim_id"] not in excluded:
-                self.work(row["claim_id"])
+    def work_once_more(self, claim_id: str, **options) -> dict:
+        """Try a claim twice for ordinary failures in the same dispatch."""
+        result = self.work(claim_id, **options)
+        if "error" not in result:
+            return result
+        return self.work(claim_id, **options)
 
-    def finish_batch(self, batch: dict) -> dict:
-        errors = {}
-        work = batch["work"]
-        remainder = work[batch["cursor"] :]
-        recovered = {}
-        for row in api.request("GET", "claims"):
-            claim_id = row["claim_id"]
-            active = claim_id in work and row["status"] == "in_progress"
-            already_started = claim_id in remainder and row["status"] != "waiting"
-            if active or already_started:
-                recovered[claim_id] = self.work(claim_id)
-
-        def acknowledge(claim_id: str, row: dict) -> None:
-            if "error" in row:
-                errors[claim_id] = row["error"]
-            api.request(
-                "POST", f"runs/{batch['run_id']}/advance", {"claim_id": claim_id}
-            )
-
-        while remainder and remainder[0] in recovered:
-            claim_id = remainder.pop(0)
-            acknowledge(claim_id, recovered.pop(claim_id))
-        if not remainder:
-            return {"run_id": batch["run_id"], "claims": work, "errors": errors}
-
-        @tool(return_direct=True)
-        def work_queue() -> str:
-            """Work the remaining claims in the saved queue order."""
-            for claim_id in remainder:
-                acknowledge(claim_id, recovered.get(claim_id) or self.work(claim_id))
-            return "Queue run finished."
-
-        agent = create_agent(
-            self.queue_llm or model(output_tokens=256),
-            tools=[work_queue],
-            middleware=[dispatch],
-            system_prompt="Start the saved claims queue by calling work_queue once.",
-        )
-        agent.invoke(
-            {"messages": [{"role": "user", "content": "Work the saved queue."}]}
-        )
-        current = api.request("GET", "runs/current")
-        if current["cursor"] != len(work):
-            raise RuntimeError("Queue agent stopped before finishing its saved batch")
-        return {"run_id": batch["run_id"], "claims": work, "errors": errors}
-
-    def resume_queue(self) -> dict | None:
-        batch = api.request("GET", "runs/current")
-        if batch["cursor"] == len(batch["work"]):
-            return None
-        self.recover(batch["work"])
-        return self.finish_batch(batch)
-
-    def queue(self, limit: int) -> dict:
-        with self.queue_lock:
-            return self.resume_queue() or self.finish_batch(
-                api.request("POST", "runs/queue", {"limit": limit})
-            )
+    def resume(self, claim_id: str) -> dict:
+        """Resume a signed claim while keeping dispatches from selecting it."""
+        self.resuming.add(claim_id)
+        try:
+            return self.work(claim_id, signed_only=True)
+        finally:
+            self.resuming.discard(claim_id)
 
     def single(self, claim_id: str) -> dict:
-        with self.queue_lock:
-            self.resume_queue()
-            self.recover([claim_id])
-            return self.work(claim_id)
+        """Work one claim from the command line, with no run attribution."""
+        return self.work_once_more(claim_id)
+
+    def dispatch(
+        self,
+        run_id: str,
+        claims: list[str],
+        n: int,
+        model_name: str,
+        reasoning_effort: str,
+    ) -> dict:
+        """Work a run's claims with up to N claim agents, then store its summary."""
+        llm = self.llm or self.llm_factory(
+            name=model_name, reasoning_effort=reasoning_effort
+        )
+
+        def work_claim(claim_id: str) -> dict:
+            result = self.work_once_more(
+                claim_id,
+                run_id=run_id,
+                llm=llm,
+                model_name=model_name,
+            )
+            return {
+                "claim_id": claim_id,
+                "status": result["status"],
+                "error": result.get("error"),
+            }
+
+        run_dispatcher(claims, n, work_claim)
+        return api.request("POST", f"runs/{run_id}/finish", {})

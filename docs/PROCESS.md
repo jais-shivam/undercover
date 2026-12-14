@@ -41,8 +41,10 @@ When the last phase is done, run `npm run check` and report the results.
 - Don't open `data/evals/` unless you're asked to.
 - Everything must work on Windows: write `package.json` scripts as `uv run` commands or `.mjs` files.
 
-## Durable-state checks
+## Swarm and evaluation checks
 
-Run `npm run check` with the development `.env` set aside and provider variables unset. Python exercises recovery against private SQLite files with stub models. Playwright starts a separate dashboard on 5174, backend on 8010 and agent receiver on 8003. The receiver reads the saved sign-off when notified. Restore the development environment after the check.
+Run `npm run check` with the development `.env` set aside and provider variables unset. Python exercises concurrency, recovery and evaluation scoring against private SQLite files with stub models. Playwright starts a separate dashboard on 5174, backend on 8010 and agent receiver on 8003. The receiver records dispatch and evaluation starts and reads the saved sign-off when notified. Restore the development environment after the check.
 
-For each independent real-model acceptance run, run `npm run seed` and use `uv run -m agent --limit 5`. To check a restart, stop the agent worker after a recorded step, restart the service and reissue the capped command on that same seeded batch. Compare its thread, attempt count and decision. Sign off a held claim on the dashboard and check the paid amount, handler and time within five seconds. Check the Langfuse session for traces on both sides of the pause. Sample `pg_stat_activity` through the read-only Supabase connector throughout the run and sign-off.
+For real-model acceptance, run `npm run seed` once, start `npm run dev`, and start a dispatch at N=3 from the queue page. Stop it partway by killing every process listening on port 8002, then restart `npm run dev` and start a dispatch at N=25. Compare the runs' claim start times and confirm claims left in progress keep their thread and attempt. The N=25 run should take well under the sum of its claims' times. Sign off a held claim and check the paid amount, handler and time within five seconds. During the runs, sample `SELECT count(*) FROM pg_stat_activity WHERE usename = 'postgres'` through the read-only Supabase connector; keep it at 12 or below.
+
+Run a whole-set evaluation at N=25 and the held-out `tiny` set at N=5 from the Scoreboard. Check every measure, confirm the queue counts are unchanged, and open an evaluation claim to confirm it has no sign-off form. Find the N=25 dispatch's claims together through their Langfuse run tag. Prefer GPT-6 Luna; if OpenRouter returns HTTP 402, repeat through the OpenRouter Free selector and record that deviation.

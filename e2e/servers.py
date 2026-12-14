@@ -13,11 +13,17 @@ from backend.seed import seed
 
 receiver = FastAPI()
 notifications = []
+starts = []
 
 
 @receiver.get("/notifications")
 def received():
     return notifications
+
+
+@receiver.get("/starts")
+def started():
+    return starts
 
 
 @receiver.post("/claims/{claim_id}/resume", status_code=202)
@@ -34,6 +40,18 @@ def resume(claim_id: str):
         }
     )
     return {"claim_id": claim_id}
+
+
+@receiver.post("/dispatches", status_code=202)
+def dispatch(body: dict):
+    starts.append({"kind": "dispatch", **body})
+    return {"run_id": "stand-in-dispatch", "claim_ids": ["CLM-1001"]}
+
+
+@receiver.post("/evaluations", status_code=202)
+def evaluation(body: dict):
+    starts.append({"kind": "evaluation", **body})
+    return {"run_id": "stand-in-evaluation", "claim_ids": ["CLM-1001"]}
 
 
 if __name__ == "__main__":

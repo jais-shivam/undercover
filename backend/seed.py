@@ -13,6 +13,9 @@ def seed() -> int:
     with db.transaction(write=True) as conn:
         if conn.dialect.name == "postgresql":
             conn.execute(CreateSchema("undercover", if_not_exists=True))
+        conn.exec_driver_sql("DROP TABLE IF EXISTS queue_run")
+        conn.exec_driver_sql("DROP TABLE IF EXISTS todos")
+        db.metadata.drop_all(conn)
         db.metadata.create_all(conn)
     with db.checkpoints():
         pass
@@ -29,6 +32,9 @@ def seed() -> int:
     refs["instructions"] = (
         Path(__file__).with_name("instructions.md").read_text(encoding="utf-8")
     )
+    held_out = read_json("evals/held_out_claims.json")
+    evaluation_keys = read_json("evals/decisions.json")
+    held_out_keys = read_json("evals/held_out_decisions.json")
     with db.transaction(write=True) as conn:
         checkpoint_tables = (
             ("writes", "checkpoints")
@@ -56,7 +62,31 @@ def seed() -> int:
                 for i, r in enumerate(records)
             ],
         )
-        conn.execute(db.queue.insert().values(id=1, run_id="", work=[], cursor=0))
+        conn.execute(
+            db.held_out_claims.insert(),
+            [
+                {"claim_id": row["claim_id"], "position": i, "record": row}
+                for i, row in enumerate(held_out)
+            ],
+        )
+        conn.execute(
+            db.answer_key.insert(),
+            [
+                {
+                    "claim_id": row["claim_id"],
+                    "set_name": set_name,
+                    "decision": row["decision"],
+                    "payout": row["payout"],
+                    "reason": row["reason"],
+                    "tiny": row["tiny"],
+                }
+                for set_name, rows in (
+                    ("evaluation", evaluation_keys),
+                    ("held_out", held_out_keys),
+                )
+                for row in rows
+            ],
+        )
     return len(records)
 
 

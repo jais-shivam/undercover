@@ -1,6 +1,6 @@
 # Running UnderCover
 
-The claims workspace supports the queue, claim evidence, agent activity, read-only instructions, handler sign-off and payment records. Each attempt has a durable graph thread. A signed claim returns to **In progress** until the agent records payment.
+The claims workspace supports the queue, claim evidence, agent activity, read-only instructions, handler sign-off and payment records. Handlers start dispatches and evaluations from the dashboard. A model-free dispatcher works each run's claims with up to N claim agents, while each claim keeps its own durable thread. The Scoreboard compares the agent with the handlers' saved decisions.
 
 ## Start the app
 
@@ -15,32 +15,40 @@ npm run dev
 
 Open the dashboard at `http://localhost:5173`. The backend listens on `http://127.0.0.1:8000` and the agent service on `http://127.0.0.1:8002`. Stop the development services with Ctrl+C.
 
-`npm run seed` resets the 25 queue claims, decisions, payments, queue progress and checkpoints. Seed once before a fresh run. Preserve the seeded database when testing a restart.
+`npm run seed` rebuilds the product tables, restores the 25 queue claims and both evaluation sets, empties runs and the Scoreboard, and clears checkpoints. Seed once before a fresh acceptance run. Preserve the seeded database when testing a restart.
 
-The seed and development commands read the root `.env` file when present. Set `DATABASE_URL` to the Supabase **session pooler** connection string to use the `undercover` schema. With the variable absent, both records and checkpoints use the local `undercover.sqlite3` file. `UNDERCOVER_SQLITE` selects another local file.
+The seed and development commands read the root `.env` file when present. Set `DATABASE_URL` to the Supabase **session pooler** connection string to use the `undercover` schema. With the variable absent, records and checkpoints use the local `undercover.sqlite3` file. `UNDERCOVER_SQLITE` selects another local file.
 
-For real model calls, set `OPENROUTER_API_KEY`. The default is `openai/gpt-6-luna` with low reasoning effort. The optional `MODEL_NAME` can select `openrouter/free`. Langfuse tracing uses `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`. The agent and backend addresses can be overridden by setting `UNDERCOVER_AGENT` and `UNDERCOVER_BACKEND` in the calling process.
+For real model calls, set `OPENROUTER_API_KEY`. The dashboard offers `openai/gpt-6-luna` with low reasoning effort and `openrouter/free` with no reasoning effort. The optional `MODEL_NAME` selects another model for single-claim and environment runs. Langfuse tracing uses `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`. The agent and backend addresses can be overridden with `UNDERCOVER_AGENT` and `UNDERCOVER_BACKEND`.
 
 ## Work claims
 
-With the app running, use a second terminal:
+On the queue page, choose 1 to 25 claim agents at once (3 by default), choose the model and select **Start dispatch**. The dispatcher works every waiting or in-progress claim, oldest submitted first. Only one dispatch or evaluation runs at a time. The run panel shows each claim's status, model cost and work time, and its finished summary shows approvals, declines, referrals, payouts waiting for sign-off, claims left for a handler and claims still in progress.
+
+With the app running, the single-claim command still works from a second terminal:
 
 | Command | Result |
 | --- | --- |
-| `uv run -m agent` | Resume an unfinished queue run or work the waiting queue in order. |
-| `uv run -m agent CLM-1001` | Recover interrupted work, then work this claim. |
-| `uv run -m agent --limit 5` | Work up to five claims. A restarted batch keeps its original limit. |
+| `uv run -m agent CLM-1001` | Recover interrupted work, then work this claim with no run attribution. |
 
-For an approval over the company limit, open the held claim, select the signing handler and choose **Sign off payout**. The agent resumes from its saved state and records payment with the handler and sign-off time. A committed sign-off survives an unavailable service. Start the service and run the CLI to pick it up.
+For an approval over the company limit, open the held claim, select the signing handler and choose **Sign off payout**. The agent resumes from its saved state and records payment with the handler and sign-off time. A committed sign-off survives an unavailable service; the next run or single-claim command picks it up.
+
+## Evaluations
+
+Open **Scoreboard**, choose 1 to 25 agents, a set (`Evaluation` or `Held out`) and a size (`Whole set` or the five `tiny` claims), then start. Evaluation copies get IDs such as `EVAL-<run prefix>-CLM-1007`. They stay out of the queue, cannot be signed off and have their checkpoints cleared when the evaluation finishes. A held payout counts as finished.
+
+The Scoreboard lists evaluations newest first and shows decision accuracy, accuracy within one dollar, mistake cost, straight-through rate, model cost per claim, time per claim and whole-run time. Each evaluation opens to every claim's handler and agent decisions, highlights misses and links to the copy's claim page.
+
+## Recovery and connections
+
+A stopped dispatch leaves each claim on its own thread and attempt. The next dispatch picks up claims left in progress and starts waiting claims. Rate limits and timeouts retry the same claim from its saved step; exhausted retries leave the claim in progress for the next dispatch. Other failures return the claim to waiting for one more try in the same dispatch. If both fail, a handler sees the claim in the queue.
+
+The agent service shares at most four checkpoint connections across its claim agents. The backend pool allows three, so a development run stays below the 12 Postgres connections used by the session pooler.
 
 ## Verification
 
-`npm run check` passed with `.env` set aside and provider variables unset. All 39 Python tests passed with 96.46% coverage. All three dashboard tests passed with 91.39% statement coverage. The Playwright sign-off test used ports 5174, 8010 and 8003 for its dashboard, backend and agent stand-in while the development agent was running on 8002. Formatting, lint and type checks also passed.
+`npm run check` uses stub models and no provider keys. It covers dispatcher concurrency, rate-limit and timeout retry, exhausted retries, a second try after another failure, run selection and summaries, cost and work-time attribution, evaluation copy isolation, held-out `tiny` selection, sign-off refusal, checkpoint clearing and hand-computed scores. Playwright starts isolated services on ports 5174, 8010 and 8003; it confirms dashboard dispatch and evaluation starts reach the stand-in and an evaluation played through the API appears on the Scoreboard.
 
-Supabase inspection confirmed 25 seeded claims and both the product and checkpoint tables in `undercover`. OpenRouter returned HTTP 402 for the default model before the first claim. Its credit endpoint reported no positive paid balance. The live checks used the configured `openrouter/free` model.
+The latest local verification passed with 51 Python tests at 90% coverage, six dashboard tests at 93% statement coverage, and three Playwright tests. Set `.env` aside before running the check when the development database should not be touched.
 
-In the restart check, the worker was stopped during the first model call on `CLM-1001`. Supabase held three checkpoints on thread `f6d2bf39c56f44e696c613658fa14862`. Restarting the service and reissuing the capped command completed that claim on attempt 1 with one decision. The original queue advanced through all five claims. Four finished, and a provider error returned `CLM-1003` to waiting. The graph now discards malformed tool-call JSON and asks the model to correct it. An offline regression covers that provider response.
-
-After a fresh seed, batch `61486930b8184122a34e16cbbf3bd801` finished all five claims with one decision each and left 20 claims waiting. `CLM-1003` waited for sign-off at $3,750.00 with no payment. Playwright MCP signed it off as Dana Whitfield at 13:08:34 IST and confirmed the amount, signer and sign-off time on the paid claim. Supabase recorded one payment 1.94 seconds after the stored sign-off. The five-second click-to-display check remains open because the timing script ended before it observed **Paid**. Read-only Supabase checks saw at most five Postgres connections across the live runs.
-
-The Langfuse API returned one trace before sign-off and one after it in session `CLM-1003/056b539229594fcebcc58b19ec126b04`.
+Live model acceptance depends on OpenRouter credit and rate limits. Use GPT-6 Luna first. If OpenRouter returns HTTP 402, repeat the same runs through the OpenRouter Free selector and record the deviation here. The default and free runs cost the same per claim at any N; the free model limits requests per minute, so a lower N may be needed.

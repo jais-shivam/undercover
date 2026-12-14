@@ -1,10 +1,13 @@
 """Product storage and synchronous LangGraph checkpoint connections."""
 
 import os
-from collections.abc import Iterator
+import queue
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock, Semaphore
+from typing import Any, TypeVar
 
 import psycopg
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -14,7 +17,9 @@ from psycopg.rows import DictRow, dict_row
 from sqlalchemy import (
     JSON,
     URL,
+    Boolean,
     Column,
+    Float,
     ForeignKey,
     Integer,
     MetaData,
@@ -24,16 +29,20 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Connection, Engine, make_url
 
+T = TypeVar("T")
+
 metadata = MetaData()
 claims = Table(
     "claims",
     metadata,
     Column("claim_id", String, primary_key=True),
-    Column("position", Integer, nullable=False, unique=True),
+    Column("position", Integer, nullable=False),
     Column("record", JSON, nullable=False),
     Column("status", String, nullable=False),
     Column("attempts", Integer, nullable=False),
     Column("thread_id", String, unique=True),
+    Column("run_id", String),
+    Column("source_claim_id", String),
 )
 references = Table(
     "reference_records",
@@ -65,13 +74,68 @@ steps = Table(
     Column("message", String, nullable=False),
     Column("at", String, nullable=False),
 )
-queue = Table(
-    "queue_run",
+runs = Table(
+    "runs",
+    metadata,
+    Column("run_id", String, primary_key=True),
+    Column("kind", String, nullable=False),
+    Column("status", String, nullable=False),
+    Column("n", Integer, nullable=False),
+    Column("model", String, nullable=False),
+    Column("reasoning_effort", String, nullable=False),
+    Column("set_name", String),
+    Column("size", String),
+    Column("started_at", String, nullable=False),
+    Column("finished_at", String),
+    Column("summary", JSON),
+)
+run_claims = Table(
+    "run_claims",
+    metadata,
+    Column("run_id", String, ForeignKey("runs.run_id"), primary_key=True),
+    Column("claim_id", String, ForeignKey("claims.claim_id"), primary_key=True),
+    Column("position", Integer, nullable=False),
+)
+model_calls = Table(
+    "model_calls",
     metadata,
     Column("id", Integer, primary_key=True),
-    Column("run_id", String, nullable=False),
-    Column("work", JSON, nullable=False),
-    Column("cursor", Integer, nullable=False),
+    Column("claim_id", String, ForeignKey("claims.claim_id"), nullable=False),
+    Column("thread_id", String, nullable=False),
+    Column("run_id", String),
+    Column("model", String, nullable=False),
+    Column("input_tokens", Integer, nullable=False),
+    Column("output_tokens", Integer, nullable=False),
+    Column("cost", Float, nullable=False),
+    Column("at", String, nullable=False),
+)
+claim_work = Table(
+    "claim_work",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("claim_id", String, ForeignKey("claims.claim_id"), nullable=False),
+    Column("thread_id", String, nullable=False),
+    Column("run_id", String),
+    Column("started_at", String, nullable=False),
+    Column("finished_at", String),
+    Column("seconds", Float),
+)
+held_out_claims = Table(
+    "held_out_claims",
+    metadata,
+    Column("claim_id", String, primary_key=True),
+    Column("position", Integer, nullable=False),
+    Column("record", JSON, nullable=False),
+)
+answer_key = Table(
+    "answer_key",
+    metadata,
+    Column("claim_id", String, primary_key=True),
+    Column("set_name", String, nullable=False),
+    Column("decision", String, nullable=False),
+    Column("payout", Float, nullable=False),
+    Column("reason", String, nullable=False),
+    Column("tiny", Boolean, nullable=False),
 )
 
 
@@ -127,3 +191,127 @@ def checkpoints() -> Iterator[BaseCheckpointSaver]:
         with SqliteSaver.from_conn_string(sqlite_path()) as saver:
             saver.setup()
             yield saver
+
+
+class ConnectionPool:
+    """A small blocking Postgres pool shared by claim checkpoint savers."""
+
+    def __init__(self, url: str, max_size: int = 4):
+        self.url = url
+        self.max_size = max_size
+        self._connections: queue.LifoQueue[psycopg.Connection[DictRow]] = (
+            queue.LifoQueue()
+        )
+        self._slots = Semaphore(max_size)
+        self._lock = Lock()
+        self._opened = 0
+        self._closed = False
+
+    def _connect(self) -> psycopg.Connection[DictRow]:
+        return psycopg.Connection[DictRow].connect(
+            self.url,
+            autocommit=True,
+            prepare_threshold=0,
+            row_factory=dict_row,
+            options="-c search_path=undercover",
+        )
+
+    @contextmanager
+    def connection(self) -> Iterator[psycopg.Connection[DictRow]]:
+        if self._closed:
+            raise RuntimeError("Checkpoint pool is closed")
+        self._slots.acquire()
+        connection = None
+        failed = False
+        try:
+            try:
+                connection = self._connections.get_nowait()
+            except queue.Empty:
+                with self._lock:
+                    self._opened += 1
+                connection = self._connect()
+            yield connection
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            if (
+                connection is not None
+                and not connection.closed
+                and not self._closed
+                and not failed
+            ):
+                self._connections.put(connection)
+            elif connection is not None and not connection.closed:
+                connection.close()
+            self._slots.release()
+
+    def close(self) -> None:
+        self._closed = True
+        while True:
+            try:
+                self._connections.get_nowait().close()
+            except queue.Empty:
+                return
+
+
+class PooledSaver(BaseCheckpointSaver[Any]):
+    """A claim's saver over a connection borrowed only for each checkpoint operation."""
+
+    def __init__(self, pool: ConnectionPool):
+        super().__init__()
+        self.pool = pool
+
+    @contextmanager
+    def _saver(self) -> Iterator[PostgresSaver]:
+        with self.pool.connection() as conn:
+            yield PostgresSaver(conn)
+
+    def _run(self, action: Callable[[PostgresSaver], T]) -> T:
+        for attempt in range(2):
+            try:
+                with self._saver() as saver:
+                    return action(saver)
+            except psycopg.OperationalError:
+                if attempt == 1:
+                    raise
+        raise RuntimeError("Checkpoint operation did not run")
+
+    def get_tuple(self, config):
+        return self._run(lambda saver: saver.get_tuple(config))
+
+    def list(self, config, *, filter=None, before=None, limit=None):
+        yield from self._run(
+            lambda saver: list(
+                saver.list(config, filter=filter, before=before, limit=limit)
+            )
+        )
+
+    def put(self, config, checkpoint, metadata, new_versions):
+        return self._run(
+            lambda saver: saver.put(config, checkpoint, metadata, new_versions)
+        )
+
+    def put_writes(self, config, writes, task_id, task_path=""):
+        self._run(lambda saver: saver.put_writes(config, writes, task_id, task_path))
+
+    def delete_thread(self, thread_id: str) -> None:
+        self._run(lambda saver: saver.delete_thread(thread_id))
+
+
+@contextmanager
+def checkpoint_store(max_connections: int = 4) -> Iterator[Any]:
+    """Yield a factory for per-claim savers over shared connections."""
+    url = os.getenv("DATABASE_URL")
+    if url:
+        pool = ConnectionPool(url, max_connections)
+        with pool.connection() as conn:
+            PostgresSaver(conn).setup()
+        try:
+            yield lambda: PooledSaver(pool)
+        finally:
+            pool.close()
+    else:
+        with SqliteSaver.from_conn_string(sqlite_path()) as saver:
+            saver.setup()
+            yield lambda: saver

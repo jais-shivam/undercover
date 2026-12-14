@@ -92,6 +92,7 @@ function DecisionPanel({
 }) {
   const decision = claim.decision;
   if (!decision) return null;
+  const evaluationCopy = Boolean(claim.source_claim_id);
   const title = { approve: "Approved", decline: "Declined", refer: "Referred" }[
     decision.outcome
   ];
@@ -122,8 +123,14 @@ function DecisionPanel({
           Payment recorded {dateTime(claim.payment.paid_at)}
         </p>
       )}
-      {claim.status === "waiting_for_sign_off" && (
+      {claim.status === "waiting_for_sign_off" && !evaluationCopy && (
         <SignOffForm claim={claim} onSaved={onSaved} />
+      )}
+      {evaluationCopy && (
+        <p className="muted">
+          This is an evaluation copy. A held payout counts as finished and it
+          cannot be signed off.
+        </p>
       )}
     </section>
   );
@@ -147,14 +154,17 @@ export function ClaimDetail({
         {error ? "Unable to load the claim." : "Loading claim…"}
       </section>
     );
+  const evaluationCopy = Boolean(claim.source_claim_id);
+  const shownStatus =
+    evaluationCopy && claim.status === "waiting_for_sign_off"
+      ? "Decided"
+      : statuses[claim.status];
   return (
     <article className="file">
       <header className="file-head panel">
         <div className="section-top">
           <span className="identifier">{claim.claim_id}</span>
-          <span className={"status " + claim.status}>
-            {statuses[claim.status]}
-          </span>
+          <span className={"status " + claim.status}>{shownStatus}</span>
         </div>
         <h2>{claim.summary}</h2>
         <dl className="facts">

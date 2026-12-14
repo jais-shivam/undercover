@@ -4,6 +4,7 @@ import json
 from functools import partial
 from typing import Annotated, TypedDict, cast
 
+from langchain_core.exceptions import ModelRateLimitError, ModelTimeoutError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import (
     AIMessage,
@@ -18,16 +19,21 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.types import interrupt
+from openai import APIStatusError, APITimeoutError, RateLimitError
 from pydantic import ValidationError
 
 from agent import api
 from agent.model import model
 from backend.contracts import MAX_MODEL_CALLS, Decision
 
+TOO_MANY_REQUESTS = 429
+
 
 class ClaimState(TypedDict):
     claim_id: str
     thread_id: str
+    run_id: str | None
+    model_name: str
     messages: Annotated[list[AnyMessage], add_messages]
     calls: int
     proposed: dict
@@ -90,7 +96,29 @@ def call_model(
     bound = (llm or model()).bind_tools(
         [api.calculate_payout, submit_decision], parallel_tool_calls=False
     )
-    reply = bound.invoke(list(state["messages"]), config)
+    try:
+        reply = bound.invoke(list(state["messages"]), config)
+    except APITimeoutError as exc:
+        raise ModelTimeoutError(str(exc)) from exc
+    except (RateLimitError, APIStatusError) as exc:
+        if isinstance(exc, RateLimitError) or exc.status_code == TOO_MANY_REQUESTS:
+            raise ModelRateLimitError(str(exc)) from exc
+        raise
+    usage = (
+        reply.response_metadata.get("token_usage", {})
+        if isinstance(reply, AIMessage)
+        else {}
+    )
+    api.change(
+        state["claim_id"],
+        "model-usage",
+        thread_id=state["thread_id"],
+        run_id=state.get("run_id"),
+        model=state.get("model_name") or "",
+        input_tokens=int(usage.get("prompt_tokens") or 0),
+        output_tokens=int(usage.get("completion_tokens") or 0),
+        cost=float(usage.get("cost") or 0),
+    )
     if isinstance(reply, AIMessage) and reply.invalid_tool_calls:
         message = (
             "Tool request refused: arguments contained incomplete or invalid JSON."

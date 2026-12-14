@@ -7,7 +7,7 @@ from sqlalchemy import Table, func, select
 from sqlalchemy.engine import Connection
 
 from backend import database as db
-from backend.contracts import MAX_MODEL_CALLS, DecisionWrite, Step
+from backend.contracts import MAX_MODEL_CALLS, DecisionWrite, ModelUsage, Step
 
 
 def now() -> str:
@@ -38,7 +38,11 @@ def saved(conn: Connection, table: Table, claim_id: str):
 
 
 def list_claims(conn: Connection) -> list[dict]:
-    rows = conn.execute(select(db.claims).order_by(db.claims.c.position)).mappings()
+    rows = conn.execute(
+        select(db.claims)
+        .where(db.claims.c.source_claim_id.is_(None))
+        .order_by(db.claims.c.position)
+    ).mappings()
     return [
         dict(
             claim_id=r["claim_id"],
@@ -70,6 +74,8 @@ def detail(conn: Connection, claim_id: str) -> dict:
             claims.c.status,
             claims.c.attempts,
             claims.c.thread_id,
+            claims.c.run_id,
+            claims.c.source_claim_id,
             policy.c.value.label("policy"),
             customer.c.value.label("customer"),
             db.decisions.c.value.label("decision"),
@@ -209,6 +215,8 @@ def decide(conn: Connection, claim_id: str, body: DecisionWrite) -> None:
 
 def sign(conn: Connection, claim_id: str, handler_id: str) -> bool:
     row = claim_row(conn, claim_id, lock=True)
+    if row["source_claim_id"]:
+        raise HTTPException(409, "An evaluation copy cannot be signed off")
     if saved(conn, db.signoffs, claim_id):
         return False
     if row["status"] != "waiting_for_sign_off":
@@ -274,3 +282,62 @@ def fail(conn: Connection, claim_id: str, thread_id: str, message: str) -> None:
     )
     if not saved(conn, db.decisions, claim_id):
         update(conn, claim_id, status="waiting", thread_id=None)
+
+
+def record_model_usage(conn: Connection, claim_id: str, body: ModelUsage) -> None:
+    current(conn, claim_id, body.thread_id)
+    conn.execute(
+        db.model_calls.insert().values(
+            claim_id=claim_id,
+            thread_id=body.thread_id,
+            run_id=body.run_id,
+            model=body.model,
+            input_tokens=body.input_tokens,
+            output_tokens=body.output_tokens,
+            cost=body.cost,
+            at=now(),
+        )
+    )
+
+
+def start_work(
+    conn: Connection, claim_id: str, thread_id: str, run_id: str | None
+) -> int:
+    claim_row(conn, claim_id)
+    result = conn.execute(
+        db.claim_work.insert().values(
+            claim_id=claim_id,
+            thread_id=thread_id,
+            run_id=run_id,
+            started_at=now(),
+        )
+    )
+    primary_key = result.inserted_primary_key
+    if primary_key is None:
+        raise RuntimeError("Work interval was not created")
+    return int(primary_key[0])
+
+
+def finish_work(conn: Connection, claim_id: str, work_id: int) -> None:
+    row = (
+        conn.execute(
+            select(db.claim_work.c.started_at).where(
+                db.claim_work.c.id == work_id,
+                db.claim_work.c.claim_id == claim_id,
+            )
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise HTTPException(404, "Work interval not found")
+    finished = datetime.now(UTC)
+    started = datetime.fromisoformat(row["started_at"])
+    conn.execute(
+        db.claim_work.update()
+        .where(db.claim_work.c.id == work_id)
+        .values(
+            finished_at=finished.isoformat(),
+            seconds=(finished - started).total_seconds(),
+        )
+    )

@@ -1,3 +1,6 @@
+from collections.abc import Callable
+
+from langchain_core.language_models import BaseChatModel
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
@@ -23,3 +26,22 @@ def decision(amount=1000.01, outcome="approve"):
 
 def stub(*replies):
     return StubModel(messages=iter(replies))
+
+
+class ScriptedModel(BaseChatModel):
+    """A chat model whose reply depends on the thread and call count."""
+
+    reply: Callable
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
+
+    def _generate(self, *args, **kwargs):
+        raise NotImplementedError
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def invoke(self, input, config=None, **kwargs):
+        return self.reply(config)

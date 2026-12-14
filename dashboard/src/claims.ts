@@ -7,6 +7,7 @@ export const statuses = {
   decided: "Decided",
 } as const;
 export type Status = keyof typeof statuses;
+export type Outcome = "approve" | "decline" | "refer";
 
 export interface Summary {
   claim_id: string;
@@ -15,6 +16,8 @@ export interface Summary {
   status: Status;
   amount_claimed: number;
   attempts: number;
+  run_id?: string | null;
+  source_claim_id?: string | null;
 }
 interface Approval {
   handler_id: string;
@@ -50,7 +53,7 @@ export interface Claim extends Summary {
     };
   };
   decision: {
-    outcome: "approve" | "decline" | "refer";
+    outcome: Outcome;
     payout: number;
     rationale: string;
     policy_section: string;
@@ -63,8 +66,62 @@ export interface Claim extends Summary {
   } | null;
   steps: { thread_id: string; message: string; at: string }[];
 }
+export interface RunSummary {
+  claims: number;
+  approved: number;
+  declined: number;
+  referred: number;
+  waiting_for_sign_off: string[];
+  left_for_handler: string[];
+  still_in_progress: string[];
+  total_cost: number;
+  total_seconds: number;
+}
+export interface RunClaim {
+  claim_id: string;
+  source_claim_id: string | null;
+  summary: string;
+  status: Status;
+  attempts: number;
+  thread_id: string | null;
+  decision: Claim["decision"];
+  cost: number;
+  seconds: number;
+  handler?: { decision: Outcome; payout: number };
+  agent?: { outcome: Outcome; payout: number };
+  right?: boolean;
+  mistake_cost?: number;
+}
+export interface RunDetail {
+  run_id: string;
+  kind: "dispatch" | "evaluation";
+  status: "running" | "finished" | "stopped";
+  n: number;
+  model: string;
+  reasoning_effort: string;
+  set_name: string | null;
+  size: string | null;
+  started_at: string;
+  finished_at: string | null;
+  summary: RunSummary | null;
+  claims: RunClaim[];
+  total_cost: number;
+  total_seconds: number;
+  decision_accuracy?: number;
+  accuracy?: number;
+  cost_of_mistakes?: number;
+  straight_through?: number;
+  model_cost_per_claim?: number;
+  time_per_claim?: number;
+  run_seconds?: number;
+}
 export const money = (amount: number) =>
   amount.toLocaleString("en-US", { style: "currency", currency: "USD" });
+export const modelCost = (amount: number) => "$" + amount.toFixed(4);
+export const duration = (seconds: number) => seconds.toFixed(1) + "s";
+export const percent = (value: number) => (value * 100).toFixed(1) + "%";
+export const effortFor = (model: string) =>
+  model === "openrouter/free" ? "none" : "low";
 export const words = (value: string) => value.replaceAll("_", " ");
 export const dateTime = (value: string) =>
   new Date(value).toLocaleString("en-US", {
@@ -72,18 +129,35 @@ export const dateTime = (value: string) =>
     timeStyle: "medium",
   });
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export async function readApi<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
   const reply = await fetch("/api/" + path, options);
-  if (!reply.ok) throw new Error("The request could not be completed.");
+  if (!reply.ok) {
+    let message = "The request could not be completed.";
+    try {
+      const body = (await reply.json()) as { detail?: string };
+      message = body.detail ?? message;
+    } catch {
+      // Keep the generic message when the response has no JSON body.
+    }
+    throw new ApiError(message, reply.status);
+  }
   return (await reply.json()) as T;
 }
 
 export function useResource<T>(path: string, interval = 0) {
   const [value, setValue] = useState<T>();
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -93,10 +167,15 @@ export function useResource<T>(path: string, interval = 0) {
         const next = await readApi<T>(path, { signal: controller.signal });
         if (!controller.signal.aborted) {
           setValue(next);
-          setError(false);
+          setError(null);
         }
-      } catch {
-        if (!controller.signal.aborted) setError(true);
+      } catch (cause) {
+        if (!controller.signal.aborted)
+          setError(
+            cause instanceof ApiError
+              ? cause
+              : new ApiError("The request could not be completed.", 0),
+          );
       } finally {
         if (interval && !controller.signal.aborted)
           timer = setTimeout(() => {

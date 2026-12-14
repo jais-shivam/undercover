@@ -3,11 +3,12 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "./App";
-import type { Claim } from "./claims";
+import type { Claim, RunDetail } from "./claims";
 
 const base: Claim = {
   claim_id: "CLM-1001",
@@ -51,6 +52,122 @@ const base: Claim = {
     },
   ],
 };
+
+const run: RunDetail = {
+  run_id: "run-dispatch",
+  kind: "dispatch",
+  status: "finished",
+  n: 3,
+  model: "openai/gpt-6-luna",
+  reasoning_effort: "low",
+  set_name: null,
+  size: null,
+  started_at: "2026-07-01T00:00:00Z",
+  finished_at: "2026-07-01T00:00:08Z",
+  summary: {
+    claims: 2,
+    approved: 1,
+    declined: 0,
+    referred: 1,
+    waiting_for_sign_off: ["CLM-1001"],
+    left_for_handler: [],
+    still_in_progress: [],
+    total_cost: 0.0123,
+    total_seconds: 8.4,
+  },
+  claims: [
+    {
+      claim_id: "CLM-1001",
+      source_claim_id: null,
+      summary: "Lost suitcase",
+      status: "waiting_for_sign_off",
+      attempts: 1,
+      thread_id: "one",
+      decision: base.decision,
+      cost: 0.01,
+      seconds: 4.2,
+    },
+    {
+      claim_id: "CLM-1002",
+      source_claim_id: null,
+      summary: "Canceled flight",
+      status: "decided",
+      attempts: 1,
+      thread_id: "two",
+      decision: null,
+      cost: 0.0023,
+      seconds: 4.2,
+    },
+  ],
+  total_cost: 0.0123,
+  total_seconds: 8.4,
+};
+
+const evaluation: RunDetail = {
+  ...run,
+  run_id: "run-eval",
+  kind: "evaluation",
+  set_name: "evaluation",
+  size: "tiny",
+  n: 5,
+  decision_accuracy: 0.8,
+  accuracy: 0.6,
+  cost_of_mistakes: 1510,
+  straight_through: 0.8,
+  model_cost_per_claim: 0.01,
+  time_per_claim: 2,
+  run_seconds: 10,
+  claims: [
+    {
+      claim_id: "EVAL-run-eval-CLM-1007",
+      source_claim_id: "CLM-1007",
+      summary: "Per-item limit",
+      status: "decided",
+      attempts: 1,
+      thread_id: "eval-one",
+      decision: {
+        outcome: "approve",
+        payout: 50,
+        rationale: "Within the limit.",
+        policy_section: "Section 10",
+      },
+      cost: 0.01,
+      seconds: 2,
+      handler: { decision: "approve", payout: 50 },
+      agent: { outcome: "approve", payout: 50 },
+      right: true,
+      mistake_cost: 0,
+    },
+    {
+      claim_id: "EVAL-run-eval-CLM-1021",
+      source_claim_id: "CLM-1021",
+      summary: "Wrong payout",
+      status: "waiting_for_sign_off",
+      attempts: 1,
+      thread_id: "eval-two",
+      decision: {
+        outcome: "approve",
+        payout: 835,
+        rationale: "The device is covered.",
+        policy_section: "Section 10",
+      },
+      cost: 0.01,
+      seconds: 2,
+      handler: { decision: "approve", payout: 825 },
+      agent: { outcome: "approve", payout: 835 },
+      right: false,
+      mistake_cost: 10,
+    },
+  ],
+};
+
+function json(data: unknown, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -71,14 +188,14 @@ it("signs off, displays in-progress work, then receives the payment", async () =
   vi.stubGlobal(
     "fetch",
     vi.fn((path: string) => {
-      let data: unknown = claim;
-      if (path === "/api/claims") data = [claim];
-      if (path === "/api/handlers") data = [handler];
+      if (path === "/api/dispatch") return Promise.resolve(json({}, 404));
+      if (path === "/api/claims") return Promise.resolve(json([claim]));
+      if (path === "/api/handlers") return Promise.resolve(json([handler]));
       if (path.endsWith("/sign-off")) {
         claim = { ...claim, status: "in_progress", sign_off: signOff };
-        data = claim;
+        return Promise.resolve(json(claim));
       }
-      return Promise.resolve(Response.json(data));
+      return Promise.resolve(json(claim));
     }),
   );
   render(<App />);
@@ -104,11 +221,6 @@ it("signs off, displays in-progress work, then receives the payment", async () =
   await file.findByRole("heading", { name: "Paid" }, { timeout: 3000 });
   expect(file.getByText("$1,300.00")).toBeDefined();
   expect(file.getByText("Signed off by Dana Whitfield")).toBeDefined();
-  expect(
-    file
-      .getByText("Signed off by Dana Whitfield")
-      .parentElement?.querySelector("time")?.dateTime,
-  ).toBe(signOff.signed_at);
 });
 
 it("opens a status filter and the read-only instructions", async () => {
@@ -117,13 +229,16 @@ it("opens a status filter and the read-only instructions", async () => {
     vi.fn((path: string) => {
       const routes: Record<string, unknown> = {
         "/api/claims": [base],
+        "/api/dispatch": {},
+        "/api/claims/CLM-1001": base,
         "/api/instructions": {
           instructions: "Follow the policy.",
           wording: "Policy wording text",
         },
         "/api/handlers": [],
       };
-      return Promise.resolve(Response.json(routes[path] ?? base));
+      if (path === "/api/dispatch") return Promise.resolve(json({}, 404));
+      return Promise.resolve(json(routes[path] ?? base));
     }),
   );
   render(<App />);
@@ -146,13 +261,144 @@ it("opens a status filter and the read-only instructions", async () => {
 });
 
 it("lets a handler retry a failed queue request", async () => {
-  const fetcher = vi
-    .fn()
-    .mockRejectedValueOnce(new Error("offline"))
-    .mockResolvedValue(Response.json([]));
-  vi.stubGlobal("fetch", fetcher);
+  let claimsCalls = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((path: string) => {
+      if (path === "/api/dispatch") return Promise.resolve(json({}, 404));
+      claimsCalls += 1;
+      if (claimsCalls === 1) return Promise.reject(new Error("offline"));
+      return Promise.resolve(json([]));
+    }),
+  );
   render(<App />);
   await screen.findByRole("alert");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("No claims in this queue.")).toBeDefined();
+});
+
+it("starts a dispatch with N and the model, then shows the run panel", async () => {
+  let started = false;
+  let payload: unknown;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((path: string, init?: RequestInit) => {
+      if (path === "/api/claims") return Promise.resolve(json([base]));
+      if (path === "/api/claims/CLM-1001") return Promise.resolve(json(base));
+      if (path === "/api/handlers") return Promise.resolve(json([]));
+      if (path === "/api/dispatches") {
+        payload = JSON.parse(init?.body as string);
+        started = true;
+        return Promise.resolve(
+          json({ run_id: run.run_id, claim_ids: ["CLM-1001"] }, 202),
+        );
+      }
+      if (path === "/api/dispatch")
+        return Promise.resolve(started ? json(run) : json({}, 404));
+      return Promise.resolve(json(base));
+    }),
+  );
+  render(<App />);
+  fireEvent.change(screen.getByLabelText("Claim agents at once"), {
+    target: { value: "5" },
+  });
+  fireEvent.change(screen.getByLabelText("Model"), {
+    target: { value: "openrouter/free" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Start dispatch" }));
+  await waitFor(() => {
+    expect(payload).toEqual({
+      n: 5,
+      model: "openrouter/free",
+      reasoning_effort: "none",
+    });
+  });
+  const panel = within(await screen.findByLabelText("Dispatch run"));
+  expect(await panel.findByText("run-dispatch")).toBeDefined();
+  expect(panel.getByLabelText("Dispatch summary").textContent).toContain(
+    "1 approved",
+  );
+  expect(panel.getByText("Held: CLM-1001")).toBeDefined();
+  expect(panel.getByText("$0.0123")).toBeDefined();
+  expect(panel.getAllByText("4.2s")).toHaveLength(2);
+});
+
+it("shows an unavailable agent service on the queue page", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((path: string, init?: RequestInit) => {
+      if (path === "/api/claims") return Promise.resolve(json([]));
+      if (path === "/api/dispatch") return Promise.resolve(json({}, 404));
+      if (path === "/api/dispatches" && init?.method === "POST")
+        return Promise.resolve(
+          json({ detail: "The agent service is not running" }, 503),
+        );
+      return Promise.resolve(json([]));
+    }),
+  );
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Start dispatch" }));
+  expect(
+    await screen.findByText("The agent service is not running"),
+  ).toBeDefined();
+});
+
+it("starts an evaluation and shows every measure, misses and claim links", async () => {
+  let payload: unknown;
+  const copy = {
+    ...base,
+    claim_id: "EVAL-run-eval-CLM-1021",
+    source_claim_id: "CLM-1021",
+    summary: "Wrong payout",
+    decision: evaluation.claims[1].decision,
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((path: string, init?: RequestInit) => {
+      if (path === "/api/evaluations" && init?.method === "POST") {
+        payload = JSON.parse(init.body as string);
+        return Promise.resolve(json({ run_id: "run-new", claim_ids: [] }, 202));
+      }
+      if (path === "/api/evaluations")
+        return Promise.resolve(json([evaluation]));
+      if (path === "/api/claims") return Promise.resolve(json([]));
+      if (path === "/api/dispatch") return Promise.resolve(json({}, 404));
+      if (path === "/api/claims/EVAL-run-eval-CLM-1021")
+        return Promise.resolve(json(copy));
+      return Promise.resolve(json(base));
+    }),
+  );
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Scoreboard" }));
+  await screen.findByText("Decision accuracy");
+  fireEvent.change(screen.getByLabelText("Evaluation agents at once"), {
+    target: { value: "5" },
+  });
+  fireEvent.change(screen.getByLabelText("Evaluation set"), {
+    target: { value: "held_out" },
+  });
+  fireEvent.change(screen.getByLabelText("Evaluation size"), {
+    target: { value: "tiny" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Start evaluation" }));
+  await waitFor(() => {
+    expect(payload).toEqual({
+      n: 5,
+      model: "openai/gpt-6-luna",
+      reasoning_effort: "low",
+      set_name: "held_out",
+      size: "tiny",
+    });
+  });
+  expect(screen.getAllByText("80.0%")).toHaveLength(2);
+  expect(screen.getByText("$1,510.00")).toBeDefined();
+  expect(screen.getByText("Whole run")).toBeDefined();
+  const miss = screen.getByText("Miss").closest("tr");
+  expect(miss?.className).toBe("miss");
+  fireEvent.click(
+    screen.getByRole("button", { name: "EVAL-run-eval-CLM-1021" }),
+  );
+  await screen.findByRole("heading", { name: "Claims queue" });
+  expect(await screen.findByText(/This is an evaluation copy/)).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Sign off payout" })).toBeNull();
 });

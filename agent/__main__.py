@@ -1,4 +1,4 @@
-"""Start a queue or single-claim run through the agent service."""
+"""Start a single-claim run through the agent service."""
 
 import argparse
 import os
@@ -10,21 +10,11 @@ from backend.notify import DEFAULT_AGENT
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("claim_id", nargs="?")
-    parser.add_argument(
-        "--limit", type=int, default=0, help="Cap the queue at this many claims"
-    )
+    parser.add_argument("claim_id")
     args = parser.parse_args(argv)
-    if args.limit < 0 or (args.claim_id and args.limit):
-        parser.error("Use a nonnegative limit with a queue run.")
     url = os.getenv("UNDERCOVER_AGENT", DEFAULT_AGENT)
     timeout = httpx.Timeout(30.0, read=None)
-    if args.claim_id:
-        response = httpx.post(f"{url}/runs/claims/{args.claim_id}", timeout=timeout)
-    else:
-        response = httpx.post(
-            f"{url}/runs/queue", json={"limit": args.limit}, timeout=timeout
-        )
+    response = httpx.post(f"{url}/runs/claims/{args.claim_id}", timeout=timeout)
     if response.is_error:
         message = response.reason_phrase
         if "application/json" in response.headers.get("content-type", ""):
@@ -32,14 +22,8 @@ def main(argv: list[str] | None = None) -> int:
         print(message)
         return 1
     result = response.json()
-    if args.claim_id:
-        print(f"{args.claim_id}: {result['status']}")
-    else:
-        print(
-            f"Run {result['run_id']}: {len(result['claims'])} claims. "
-            + ", ".join(result["claims"])
-        )
-    failures = result.get("errors") or result.get("error")
+    print(f"{args.claim_id}: {result['status']}")
+    failures = result.get("error")
     if failures:
         print(failures)
     return int(bool(failures))

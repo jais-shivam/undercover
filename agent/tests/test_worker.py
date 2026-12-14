@@ -1,121 +1,160 @@
-from concurrent.futures import ThreadPoolExecutor
+import time
+from threading import Lock
+from typing import Literal
 
-import httpx2
 import pytest
 from fastapi.testclient import TestClient
-from openai import APIStatusError
+from langchain_core.exceptions import ModelRateLimitError
 
 from agent import __main__ as command
-from agent import api, graph, service
+from agent import api, dispatcher, service
 from agent.__main__ import main as cli
-from agent.tests.stubs import call, decision, stub
+from agent.tests.stubs import ScriptedModel, decision, stub
 from agent.worker import Worker
+from backend.contracts import RunCreate
 from backend.database import checkpoints
 
-
-class PowerLoss(BaseException):
-    """Simulate a lost process without running the normal exception handler."""
+CLAIM = "CLM-1001"
 
 
-def test_stopped_queue_finishes_original_five(monkeypatch):
-    original = graph.call_model
+def create_run(kind: Literal["dispatch", "evaluation"] = "dispatch", n=3):
+    return api.request(
+        "POST",
+        "runs",
+        RunCreate(
+            kind=kind,
+            n=n,
+            model="openai/gpt-6-luna",
+            reasoning_effort="low",
+            set_name="",
+            size="",
+            exclude=[],
+        ).model_dump(),
+    )
 
-    def stop(state, config, *, llm):
-        raise PowerLoss
 
-    monkeypatch.setattr(graph, "call_model", stop)
-    with checkpoints() as saver, pytest.raises(PowerLoss):
-        Worker(saver, stub(), stub(call("work_queue"))).queue(5)
-    first = api.claim("CLM-1001")
-    assert first["attempts"] == 1
-    assert first["status"] == "in_progress"
-    batch = api.request("GET", "runs/current")
-    monkeypatch.setattr(graph, "call_model", original)
+def test_dispatcher_never_exceeds_n():
+    active = 0
+    highest = 0
+    lock = Lock()
+
+    def work(claim_id):
+        nonlocal active, highest
+        with lock:
+            active += 1
+            highest = max(highest, active)
+        time.sleep(0.03)
+        with lock:
+            active -= 1
+        return {"claim_id": claim_id, "status": "decided"}
+
+    results = dispatcher.dispatch([f"CLM-{i}" for i in range(8)], 3, work)
+    assert len(results) == 8
+    assert highest == 3
+
+
+def test_rate_limit_retries_same_attempt_and_thread():
+    run = create_run()
+    calls = 0
+
+    def reply(config):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ModelRateLimitError("rate limited")
+        return decision(0, "refer")
+
     with checkpoints() as saver:
-        worker = Worker(
-            saver,
-            stub(*(decision(0, "refer") for _ in range(5))),
-            stub(call("work_queue")),
+        worker = Worker(saver_factory=lambda: saver)
+        worker.llm = ScriptedModel(reply=reply)
+        worker.dispatch(run["run_id"], [CLAIM], 1, "openai/gpt-6-luna", "low")
+    claim = api.claim(CLAIM)
+    assert calls == 2
+    assert claim["attempts"] == 1
+    assert claim["status"] == "decided"
+    assert claim["decision"]["outcome"] == "refer"
+
+
+def test_exhausted_rate_limit_stays_in_progress_and_finishes_run():
+    run = create_run()
+
+    def limited(config):
+        raise ModelRateLimitError("rate limited")
+
+    with checkpoints() as saver:
+        worker = Worker(saver_factory=lambda: saver)
+        worker.llm = ScriptedModel(reply=limited)
+        result = worker.dispatch(
+            run["run_id"],
+            [CLAIM],
+            1,
+            "openai/gpt-6-luna",
+            "low",
         )
-        result = worker.queue(0)
-    assert result == {"run_id": batch["run_id"], "claims": batch["work"], "errors": {}}
-    assert len(result["claims"]) == 5
-    resumed = api.claim("CLM-1001")
-    assert resumed["thread_id"] == first["thread_id"]
-    assert resumed["attempts"] == 1
-    assert sum("Read the claim" in step["message"] for step in resumed["steps"]) == 1
-    assert api.claim("CLM-1006")["attempts"] == 0
+    claim = api.claim(CLAIM)
+    assert result["status"] == "finished"
+    assert claim["status"] == "in_progress"
+    assert claim["decision"] is None
+    assert claim["attempts"] == 1
+    assert not any("Execution failed" in step["message"] for step in claim["steps"])
 
 
-@pytest.mark.parametrize("action", ["decision", "pay"])
-def test_replay_after_committed_write(monkeypatch, action):
-    original = api.change
+def test_other_failure_is_tried_once_more():
+    run = create_run()
+    calls = 0
 
-    def crash(claim_id, operation, **fields):
-        row = original(claim_id, operation, **fields)
-        if action == operation:
-            raise PowerLoss
-        return row
+    def reply(config):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ValueError("bad reply")
+        return decision(0, "refer")
 
-    monkeypatch.setattr(api, "change", crash)
-    with checkpoints() as saver, pytest.raises(PowerLoss):
-        Worker(saver, stub(decision(950))).single("CLM-1001")
-    before = api.claim("CLM-1001")
-    monkeypatch.setattr(api, "change", original)
     with checkpoints() as saver:
-        result = Worker(saver, stub()).single("CLM-1001")
-    assert result["payment"]["amount"] == 950
-    assert result["attempts"] == 1
-    assert result["thread_id"] == before["thread_id"]
-    assert sum("Paid $" in step["message"] for step in result["steps"]) == 1
+        worker = Worker(saver_factory=lambda: saver)
+        worker.llm = ScriptedModel(reply=reply)
+        worker.dispatch(run["run_id"], [CLAIM], 1, "openai/gpt-6-luna", "low")
+    claim = api.claim(CLAIM)
+    assert calls == 2
+    assert claim["attempts"] == 2
+    assert claim["status"] == "decided"
+    assert claim["decision"]["outcome"] == "refer"
 
 
-def test_failed_attempt_gets_new_thread():
+def test_second_other_failure_is_left_for_a_handler():
+    run = create_run()
+
+    def reply(config):
+        raise ValueError("bad reply")
+
     with checkpoints() as saver:
-        worker = Worker(saver, stub())
-        failed = worker.single("CLM-1001")
-        assert failed["status"] == "waiting"
-        worker.llm = stub(decision(0, "refer"))
-        retried = worker.single("CLM-1001")
-    assert retried["attempts"] == 2
-    assert retried["steps"][0]["thread_id"] != retried["thread_id"]
+        worker = Worker(saver_factory=lambda: saver)
+        worker.llm = ScriptedModel(reply=reply)
+        result = worker.dispatch(run["run_id"], [CLAIM], 1, "openai/gpt-6-luna", "low")
+    claim = api.claim(CLAIM)
+    assert result["status"] == "finished"
+    assert claim["attempts"] == 2
+    assert claim["status"] == "waiting"
+    assert claim["decision"] is None
+    assert sum("Execution failed" in step["message"] for step in claim["steps"]) == 2
 
 
-def test_signed_during_interrupt(monkeypatch):
-    original = api.change
-
-    def sign_immediately(claim_id, action, **fields):
-        row = original(claim_id, action, **fields)
-        if action == "decision":
-            original(claim_id, "sign-off", handler_id="HND-01")
-        return row
-
-    monkeypatch.setattr(api, "change", sign_immediately)
+def test_replaying_a_finished_claim_does_not_decide_twice():
+    run = create_run()
     with checkpoints() as saver:
-        result = Worker(saver, stub(decision())).work("CLM-1001")
-    assert result["payment"]["sign_off"]["handler_id"] == "HND-01"
-
-
-def test_two_callbacks_and_queue_recovery():
-    with checkpoints() as saver:
-        worker = Worker(saver, stub(decision()), stub(call("work_queue")))
-        worker.work("CLM-1001")
-        api.change("CLM-1001", "sign-off", handler_id="HND-02")
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            results = [
-                pool.submit(worker.work, "CLM-1001", signed_only=True) for _ in range(2)
-            ]
-            recovered = pool.submit(worker.single, "CLM-1001")
-            paid = recovered.result()["payment"]
-            assert all(future.result()["payment"] == paid for future in results)
-    assert paid["sign_off"]["handler_id"] == "HND-02"
+        worker = Worker(saver_factory=lambda: saver)
+        worker.llm = ScriptedModel(reply=lambda config: decision(0, "refer"))
+        worker.dispatch(run["run_id"], [CLAIM], 1, "openai/gpt-6-luna", "low")
+        worker.work(CLAIM, llm=stub(decision(10, "approve")))
+    claim = api.claim(CLAIM)
+    assert sum("Recorded decision" in step["message"] for step in claim["steps"]) == 1
+    assert claim["decision"]["outcome"] == "refer"
 
 
 def test_cli_and_service(monkeypatch):
     with TestClient(service.app) as client:
         worker = service.app.state.worker
-        worker.llm = stub(*(decision(0, "refer") for _ in range(25)))
-        worker.queue_llm = stub(call("work_queue"), call("work_queue"))
+        worker.llm = ScriptedModel(reply=lambda config: decision(0, "refer"))
 
         def post(url, **kwargs):
             return client.post(url.split("8002", 1)[1], json=kwargs.get("json"))
@@ -123,60 +162,48 @@ def test_cli_and_service(monkeypatch):
         monkeypatch.setenv("UNDERCOVER_AGENT", "http://127.0.0.1:8002")
         monkeypatch.setattr(command.httpx, "post", post)
         assert client.get("/health").status_code == 200
-        assert cli(["CLM-1001"]) == 0
-        assert cli(["--limit", "5"]) == 0
-        assert cli([]) == 0
-        assert client.post("/claims/CLM-1001/resume").status_code == 202
-    assert api.claim("CLM-1025")["status"] == "decided"
-
-
-def test_signed_offline_recovered_before_dispatch():
-    with checkpoints() as first:
-        Worker(first, stub(decision())).work("CLM-1001")
-    api.change("CLM-1001", "sign-off", handler_id="HND-03")
-    with checkpoints() as reopened:
-        result = Worker(reopened, stub(), stub()).queue(1)
-    assert result["claims"] == ["CLM-1001"]
-    assert api.claim("CLM-1001")["payment"]["sign_off"]["handler_id"] == "HND-03"
-    assert api.claim("CLM-1002")["attempts"] == 0
-
-
-def test_restart_pays_prior_signoff_before_finishing_saved_batch():
-    held_id, next_id = "CLM-1001", "CLM-1002"
-    with checkpoints() as saver:
-        Worker(saver, stub(decision())).work(held_id)
-    batch = api.request("POST", "runs/queue", {"limit": 1})
-    assert batch["work"] == [next_id]
-    api.change(held_id, "sign-off", handler_id="HND-01")
-
-    with checkpoints() as saver:
-        worker = Worker(saver, stub(decision(0, "refer")), stub(call("work_queue")))
-        result = worker.queue(5)
-
-    assert result == {"run_id": batch["run_id"], "claims": [next_id], "errors": {}}
-    held = api.claim(held_id)
-    assert held["attempts"] == 1
-    assert held["payment"]["paid_at"] <= api.claim(next_id)["steps"][0]["at"]
-    assert api.claim("CLM-1003")["attempts"] == 0
-
-
-def test_queue_provider_failure_is_actionable(monkeypatch, capsys):
-    with TestClient(service.app) as client:
-
-        def reject(limit):
-            reply = httpx2.Response(
-                402, request=httpx2.Request("POST", "https://openrouter.ai")
-            )
-            raise APIStatusError("Insufficient credits", response=reply, body=None)
-
-        monkeypatch.setattr(service.app.state.worker, "queue", reject)
-        monkeypatch.setattr(
-            command.httpx,
-            "post",
-            lambda url, **kwargs: client.post("/runs/queue", json=kwargs["json"]),
+        assert cli([CLAIM]) == 0
+        response = client.post(
+            "/dispatches",
+            json={
+                "n": 3,
+                "model": "openai/gpt-6-luna",
+                "reasoning_effort": "low",
+            },
         )
-        assert cli(["--limit", "5"]) == 1
-    assert (
-        "OpenRouter returned HTTP 402. The queue run is saved."
-        in capsys.readouterr().out
-    )
+        assert response.status_code == 202
+        assert response.json()["claim_ids"]
+    assert api.request("GET", "dispatch")["status"] == "finished"
+
+
+def test_service_start_marks_stale_runs_stopped():
+    create_run()
+    with TestClient(service.app):
+        current = api.request("GET", "runs/current")
+    assert current["status"] == "stopped"
+
+
+def test_service_refuses_a_second_start():
+    with TestClient(service.app) as client:
+        worker = service.app.state.worker
+        worker.run_lock.acquire()
+        try:
+            response = client.post(
+                "/dispatches",
+                json={
+                    "n": 3,
+                    "model": "openai/gpt-6-luna",
+                    "reasoning_effort": "low",
+                },
+            )
+        finally:
+            worker.run_lock.release()
+    assert response.status_code == 409
+
+
+def test_cli_requires_a_claim_and_rejects_limit(capsys):
+    with pytest.raises(SystemExit):
+        cli([])
+    with pytest.raises(SystemExit):
+        cli(["--limit", "5"])
+    assert "required" in capsys.readouterr().err

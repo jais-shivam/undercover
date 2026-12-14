@@ -1,10 +1,17 @@
+from datetime import datetime
+
+import httpx2 as httpx
 import pytest
+from langchain_core.exceptions import ModelRateLimitError, ModelTimeoutError
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
+from openai import APITimeoutError, RateLimitError
+from sqlalchemy import func, select
 
 from agent import api, graph, main
 from agent.model import model
-from agent.tests.stubs import call, decision, stub
+from agent.tests.stubs import ScriptedModel, call, decision, stub
+from backend import database as db
 from backend.database import checkpoints
 
 CLAIM = "CLM-1001"
@@ -72,10 +79,81 @@ def test_model_name(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "stub")
     monkeypatch.delenv("MODEL_NAME", raising=False)
     assert model().model_name == "openai/gpt-6-luna"
+    assert model().reasoning_effort == "low"
     assert model().max_tokens == 1600
     assert model(output_tokens=256).max_tokens == 256
     monkeypatch.setenv("MODEL_NAME", "openrouter/free")
     assert model().model_name == "openrouter/free"
+    assert model().reasoning_effort == "none"
+
+
+def test_model_usage_cost_is_stored(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "stub")
+    reply = decision(0, "refer")
+    reply.response_metadata = {
+        "token_usage": {
+            "prompt_tokens": 120,
+            "completion_tokens": 30,
+            "cost": 0.0042,
+        }
+    }
+    main.run(CLAIM, "one", stub(reply))
+    with db.transaction() as conn:
+        row = conn.execute(select(db.model_calls)).mappings().one()
+    assert row["input_tokens"] == 120
+    assert row["output_tokens"] == 30
+    assert row["cost"] == pytest.approx(0.0042)
+    assert row["run_id"] is None
+    assert row["model"] == "openai/gpt-6-luna"
+
+
+def test_work_time_excludes_the_sign_off_wait():
+    main.run(CLAIM, "one", stub(decision()))
+    api.change(CLAIM, "sign-off", handler_id="HND-01")
+    with db.transaction() as conn:
+        assert conn.scalar(select(func.count()).select_from(db.claim_work)) == 1
+    main.run(CLAIM, "one", stub())
+    with db.transaction() as conn:
+        rows = conn.execute(
+            select(db.claim_work).order_by(db.claim_work.c.id)
+        ).mappings()
+        rows = list(rows)
+    assert len(rows) == 2
+    assert all(row["seconds"] and row["seconds"] >= 0 for row in rows)
+    paused = datetime.fromisoformat(rows[1]["started_at"]) - datetime.fromisoformat(
+        rows[0]["finished_at"]
+    )
+    assert paused.total_seconds() > 0
+
+
+def test_failed_invocation_records_work_time():
+    def broken(config):
+        raise ValueError("bad response")
+
+    with pytest.raises(ValueError, match="bad response"):
+        main.run(CLAIM, "one", ScriptedModel(reply=broken))
+    with db.transaction() as conn:
+        row = conn.execute(select(db.claim_work)).mappings().one()
+    assert row["seconds"] is not None
+
+
+def test_provider_rate_limit_and_timeout_become_model_errors():
+    request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    limited = RateLimitError(
+        "rate limited", response=httpx.Response(429, request=request), body=None
+    )
+    timed_out = APITimeoutError(request=request)
+
+    with pytest.raises(ModelRateLimitError):
+        main.run(CLAIM, "one", ScriptedModel(reply=lambda config: raise_error(limited)))
+    with pytest.raises(ModelTimeoutError):
+        main.run(
+            CLAIM, "two", ScriptedModel(reply=lambda config: raise_error(timed_out))
+        )
+
+
+def raise_error(error):
+    raise error
 
 
 def test_crash_after_last_call_was_reserved():
