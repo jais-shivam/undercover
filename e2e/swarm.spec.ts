@@ -9,7 +9,6 @@ test("starts a dispatch and an evaluation through the dashboard", async ({
 }) => {
   await signIn(page);
   await page.getByLabel("Claim agents at once").fill("4");
-  await page.getByLabel("Model").selectOption("openrouter/free");
   await page.getByRole("button", { name: "Start dispatch" }).click();
   await expect
     .poll(async () => {
@@ -18,12 +17,7 @@ test("starts a dispatch and an evaluation through the dashboard", async ({
       ).json()) as { kind: string }[];
       return starts.find((start) => start.kind === "dispatch");
     })
-    .toEqual({
-      kind: "dispatch",
-      n: 4,
-      model: "openrouter/free",
-      reasoning_effort: "none",
-    });
+    .toEqual({ kind: "dispatch", n: 4 });
 
   await page.getByRole("button", { name: "Scoreboard" }).click();
   await page.getByLabel("Evaluation agents at once").fill("5");
@@ -40,8 +34,6 @@ test("starts a dispatch and an evaluation through the dashboard", async ({
     .toEqual({
       kind: "evaluation",
       n: 5,
-      model: "openai/gpt-6-luna",
-      reasoning_effort: "low",
       set_name: "held_out",
       size: "tiny",
     });
@@ -59,11 +51,11 @@ test("an evaluation played through the API appears on the scoreboard", async ({
       data: {
         kind: "evaluation",
         n: 5,
-        model: "openai/gpt-6-luna",
-        reasoning_effort: "low",
         set_name: "evaluation",
         size: "tiny",
         exclude: [],
+        version: 0,
+        round_id: "",
       },
     })
   ).json()) as { run_id: string; claim_ids: string[] };

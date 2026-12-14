@@ -31,6 +31,11 @@ def claim(claim_id: str) -> dict:
     return request("GET", f"claims/{claim_id}")
 
 
+def configuration(version: int | None = None) -> dict:
+    path = "configuration" if version is None else f"configurations/{version}"
+    return request("GET", path)
+
+
 def change(claim_id: str, action: str, **fields) -> dict:
     return request("POST", f"claims/{claim_id}/{action}", fields)
 

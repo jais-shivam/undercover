@@ -39,12 +39,12 @@ Add the sign-in screen, browser session handling, a signed-in header with sign-o
 
 Create the versioned configuration and settings store. Seed version 1 from the current instructions, replace Scoreboard and queue model selectors with the current version, and make the agent build its model from the run's stored version. Add backend `difflib` output for instruction and model or effort changes. Replace the Instructions page with a Configuration page and add the Settings page, including read-only allowed models and the browser-managed light, dark or system appearance setting.
 
-- [ ] Dispatch and evaluation runs record the exact configuration version used, including their model and effort.
-- [ ] Single-claim runs use the current version; round evaluations can explicitly use the version under test.
-- [ ] The no-scores configuration operation exposes no evaluation scores or handler decisions.
-- [ ] A new approval limit affects the next decision, while existing decisions and payments retain their recorded limit.
-- [ ] Settings updates require a senior handler and append who changed which value and when.
-- [ ] Dashboard tests show the current version, all versions, held-out scores, readable additions and removals, read-only models, senior-only controls, theme persistence, and confirmation dialogs.
+- [x] Dispatch and evaluation runs record the exact configuration version used, including their model and effort.
+- [x] Single-claim runs use the current version; round evaluations can explicitly use the version under test.
+- [x] The no-scores configuration operation exposes no evaluation scores or handler decisions.
+- [x] A new approval limit affects the next decision, while existing decisions and payments retain their recorded limit.
+- [x] Settings updates require a senior handler and append who changed which value and when.
+- [x] Dashboard tests show the current version, all versions, held-out scores, readable additions and removals, read-only models, senior-only controls, theme persistence, and confirmation dialogs.
 
 ## Phase 3 - Explanation judge and scoreboard grades
 

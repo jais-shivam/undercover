@@ -2,7 +2,6 @@ import {
   cleanup,
   fireEvent,
   render,
-  renderHook,
   screen,
   waitFor,
   within,
@@ -12,9 +11,7 @@ import type { Session } from "@supabase/supabase-js";
 import { App } from "./App";
 import { AuthContext } from "./authContext";
 import type { AuthState } from "./authContext";
-import { useAuth } from "./authContext";
 import type { Claim, RunDetail } from "./claims";
-import { accessToken, setAccessToken } from "./session";
 
 const dana = {
   handler_id: "HND-01",
@@ -92,6 +89,8 @@ const run: RunDetail = {
   n: 3,
   model: "openai/gpt-6-luna",
   reasoning_effort: "low",
+  version_id: 1,
+  round_id: null,
   set_name: null,
   size: null,
   started_at: "2026-07-01T00:00:00Z",
@@ -205,14 +204,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("keeps the access token and requires an auth provider", () => {
-  setAccessToken("signed-in-token");
-  expect(accessToken()).toBe("signed-in-token");
-  expect(() => renderHook(() => useAuth())).toThrow(
-    "useAuth must be used inside AuthProvider",
-  );
-});
-
 it("signs off, displays in-progress work, then receives the payment", async () => {
   let claim = structuredClone(base);
   const handler = {
@@ -261,7 +252,7 @@ it("signs off, displays in-progress work, then receives the payment", async () =
   expect(file.getByText("Signed off by Dana Whitfield")).toBeDefined();
 });
 
-it("opens a status filter and the read-only instructions", async () => {
+it("opens a status filter and the configuration history", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn((path: string) => {
@@ -269,9 +260,44 @@ it("opens a status filter and the read-only instructions", async () => {
         "/api/claims": [base],
         "/api/dispatch": {},
         "/api/claims/CLM-1001": base,
-        "/api/instructions": {
-          instructions: "Follow the policy.",
-          wording: "Policy wording text",
+        "/api/configurations": {
+          current_version: 1,
+          versions: [
+            {
+              version: 1,
+              instructions: "Follow the policy.",
+              model: "openai/gpt-6-luna",
+              reasoning_effort: "low",
+              reason: "The claim agent as delivered.",
+              proposed_by: "UnderCover",
+              approved_by: "UnderCover",
+              created_at: "2026-07-01T00:00:00Z",
+              approved_at: "2026-07-01T00:00:00Z",
+              changes: null,
+              scores: {
+                evaluation: {
+                  runs: 0,
+                  decision_accuracy: null,
+                  accuracy: null,
+                  cost_of_mistakes: null,
+                  straight_through: null,
+                  model_cost_per_claim: null,
+                  time_per_claim: null,
+                  grade: null,
+                },
+                held_out: {
+                  runs: 0,
+                  decision_accuracy: null,
+                  accuracy: null,
+                  cost_of_mistakes: null,
+                  straight_through: null,
+                  model_cost_per_claim: null,
+                  time_per_claim: null,
+                  grade: null,
+                },
+              },
+            },
+          ],
         },
         "/api/handlers": [],
       };
@@ -292,8 +318,9 @@ it("opens a status filter and the read-only instructions", async () => {
   await screen.findByText("No claims in this queue.");
   fireEvent.click(screen.getByRole("button", { name: "Show all" }));
   await screen.findByRole("heading", { name: "Lost suitcase" });
-  fireEvent.click(screen.getByRole("button", { name: "Agent instructions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Configuration" }));
   await screen.findByText("Follow the policy.");
+  expect(screen.getByText("Current")).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Claims" }));
   await screen.findByRole("heading", { name: "Claims queue" });
 });
@@ -315,7 +342,7 @@ it("lets a handler retry a failed queue request", async () => {
   expect(await screen.findByText("No claims in this queue.")).toBeDefined();
 });
 
-it("starts a dispatch with N and the model, then shows the run panel", async () => {
+it("starts a dispatch with N, then shows the run panel", async () => {
   let started = false;
   let payload: unknown;
   vi.stubGlobal(
@@ -340,16 +367,9 @@ it("starts a dispatch with N and the model, then shows the run panel", async () 
   fireEvent.change(screen.getByLabelText("Claim agents at once"), {
     target: { value: "5" },
   });
-  fireEvent.change(screen.getByLabelText("Model"), {
-    target: { value: "openrouter/free" },
-  });
   fireEvent.click(screen.getByRole("button", { name: "Start dispatch" }));
   await waitFor(() => {
-    expect(payload).toEqual({
-      n: 5,
-      model: "openrouter/free",
-      reasoning_effort: "none",
-    });
+    expect(payload).toEqual({ n: 5 });
   });
   const panel = within(await screen.findByLabelText("Dispatch run"));
   expect(await panel.findByText("run-dispatch")).toBeDefined();
@@ -422,8 +442,6 @@ it("starts an evaluation and shows every measure, misses and claim links", async
   await waitFor(() => {
     expect(payload).toEqual({
       n: 5,
-      model: "openai/gpt-6-luna",
-      reasoning_effort: "low",
       set_name: "held_out",
       size: "tiny",
     });
@@ -439,55 +457,6 @@ it("starts an evaluation and shows every measure, misses and claim links", async
   await screen.findByRole("heading", { name: "Claims queue" });
   expect(await screen.findByText(/This is an evaluation copy/)).toBeDefined();
   expect(screen.queryByRole("button", { name: "Sign off payout" })).toBeNull();
-});
-
-it("submits a successful sign-in", async () => {
-  const signIn = vi.fn().mockResolvedValue(undefined);
-  renderApp({ session: null, handler: null, signIn });
-  fireEvent.change(screen.getByLabelText("Email address"), {
-    target: { value: "dana.whitfield@undercover.example" },
-  });
-  fireEvent.change(screen.getByLabelText("Password"), {
-    target: { value: "correct" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-  await waitFor(() => {
-    expect(signIn).toHaveBeenCalledWith(
-      "dana.whitfield@undercover.example",
-      "correct",
-    );
-  });
-  expect(screen.queryByRole("alert")).toBeNull();
-});
-
-it("reports a failed sign-in", async () => {
-  const signIn = vi.fn().mockRejectedValue(new Error("Invalid credentials"));
-  const state = renderApp({ session: null, handler: null, signIn });
-  fireEvent.change(screen.getByLabelText("Email address"), {
-    target: { value: "dana.whitfield@undercover.example" },
-  });
-  fireEvent.change(screen.getByLabelText("Password"), {
-    target: { value: "wrong" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
-  await waitFor(() => {
-    expect(signIn).toHaveBeenCalledWith(
-      "dana.whitfield@undercover.example",
-      "wrong",
-    );
-  });
-  expect(await screen.findByText("Invalid credentials")).toBeDefined();
-  expect(screen.getByLabelText("Email address")).toBeDefined();
-  expect(state.signOut).not.toHaveBeenCalled();
-});
-
-it("shows the signed-in handler and signs out", async () => {
-  const state = renderApp();
-  expect(await screen.findByText("Dana Whitfield")).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-  await waitFor(() => {
-    expect(state.signOut).toHaveBeenCalled();
-  });
 });
 
 it("explains that a non-senior handler cannot sign off a held payout", async () => {

@@ -28,11 +28,11 @@ def run_body(
     return RunCreate(
         kind=kind,
         n=n,
-        model="openai/gpt-6-luna",
-        reasoning_effort="low",
         set_name=set_name,
         size=size,
         exclude=exclude or [],
+        version=0,
+        round_id="",
     ).model_dump()
 
 
@@ -241,8 +241,6 @@ def test_agent_service_unavailable_is_reported(monkeypatch):
         "/api/dispatches",
         json={
             "n": 3,
-            "model": "openai/gpt-6-luna",
-            "reasoning_effort": "low",
         },
     )
     assert response.status_code == 503

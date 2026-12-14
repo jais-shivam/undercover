@@ -15,7 +15,7 @@ def test_missing_token_is_refused():
     assert (
         client.post(
             "/api/dispatches",
-            json={"n": 1, "model": "openai/gpt-6-luna", "reasoning_effort": "low"},
+            json={"n": 1},
         ).status_code
         == 401
     )

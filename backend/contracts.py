@@ -57,19 +57,18 @@ class WorkFinish(Attempt):
 class RunCreate(BaseModel):
     kind: Literal["dispatch", "evaluation"]
     n: int = Field(ge=1, le=25)
-    model: Text
-    reasoning_effort: Literal["none", "low", "medium", "high"]
     set_name: Literal["", "evaluation", "held_out"]
     size: Literal["", "full", "tiny"]
     exclude: list[str]
+    version: int = Field(ge=0)
+    round_id: str
 
 
 class DispatchStart(BaseModel):
     n: int = Field(ge=1, le=25)
-    model: Text
-    reasoning_effort: Literal["none", "low", "medium", "high"]
 
 
-class EvaluationStart(DispatchStart):
+class EvaluationStart(BaseModel):
+    n: int = Field(ge=1, le=25)
     set_name: Literal["evaluation", "held_out"]
     size: Literal["full", "tiny"]

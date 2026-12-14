@@ -3,7 +3,6 @@ import {
   ApiError,
   dateTime,
   duration,
-  effortFor,
   modelCost,
   money,
   percent,
@@ -12,7 +11,6 @@ import {
   words,
 } from "./claims";
 import type { RunDetail } from "./claims";
-import { ModelSelect } from "./ModelSelect";
 
 function Measures({ run }: { readonly run: RunDetail }) {
   const measures = [
@@ -121,7 +119,6 @@ export function Scoreboard({
   const [n, setN] = useState(5);
   const [setName, setSetName] = useState("evaluation");
   const [size, setSize] = useState("full");
-  const [model, setModel] = useState("openai/gpt-6-luna");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function start() {
@@ -133,8 +130,6 @@ export function Scoreboard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           n,
-          model,
-          reasoning_effort: effortFor(model),
           set_name: setName,
           size,
         }),
@@ -196,12 +191,6 @@ export function Scoreboard({
             <option value="tiny">Tiny · five claims</option>
           </select>
         </label>
-        <ModelSelect
-          value={model}
-          onChange={(value) => {
-            setModel(value);
-          }}
-        />
         <button
           type="button"
           className="primary"

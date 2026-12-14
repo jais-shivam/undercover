@@ -25,6 +25,7 @@ from sqlalchemy import (
     MetaData,
     String,
     Table,
+    Text,
     create_engine,
 )
 from sqlalchemy.engine import Connection, Engine, make_url
@@ -83,6 +84,8 @@ runs = Table(
     Column("n", Integer, nullable=False),
     Column("model", String, nullable=False),
     Column("reasoning_effort", String, nullable=False),
+    Column("version_id", Integer),
+    Column("round_id", String),
     Column("set_name", String),
     Column("size", String),
     Column("started_at", String, nullable=False),
@@ -135,7 +138,110 @@ answer_key = Table(
     Column("decision", String, nullable=False),
     Column("payout", Float, nullable=False),
     Column("reason", String, nullable=False),
+    Column("reference", String, nullable=False),
     Column("tiny", Boolean, nullable=False),
+)
+configuration_versions = Table(
+    "configuration_versions",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("version", Integer, nullable=False, unique=True),
+    Column("instructions", Text, nullable=False),
+    Column("model", String, nullable=False),
+    Column("reasoning_effort", String, nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("proposed_by", String, nullable=False),
+    Column("approved_by", String),
+    Column("created_at", String, nullable=False),
+    Column("approved_at", String),
+    Column("round_id", String),
+)
+recipes = Table(
+    "recipes",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("version", Integer, nullable=False, unique=True),
+    Column("recipe", Text, nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("proposed_by", String, nullable=False),
+    Column("approved_by", String),
+    Column("created_at", String, nullable=False),
+    Column("approved_at", String),
+    Column("round_id", String),
+)
+settings = Table(
+    "settings",
+    metadata,
+    Column("key", String, primary_key=True),
+    Column("value", JSON, nullable=False),
+)
+settings_history = Table(
+    "settings_history",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("key", String, nullable=False),
+    Column("old_value", JSON),
+    Column("new_value", JSON, nullable=False),
+    Column("changed_by", String, nullable=False),
+    Column("changed_at", String, nullable=False),
+)
+rounds = Table(
+    "rounds",
+    metadata,
+    Column("round_id", String, primary_key=True),
+    Column("status", String, nullable=False),
+    Column("stage", String, nullable=False),
+    Column("recipe_version", Integer, nullable=False),
+    Column("settings", JSON, nullable=False),
+    Column("version_id", Integer),
+    Column("proposal_id", String),
+    Column("before_scores", JSON),
+    Column("after_scores", JSON),
+    Column("verdict", String),
+    Column("why", Text),
+    Column("started_at", String, nullable=False),
+    Column("finished_at", String),
+    Column("updated_at", String, nullable=False),
+    Column("stop_requested", Boolean, nullable=False),
+    Column("cost", Float, nullable=False),
+)
+proposals = Table(
+    "proposals",
+    metadata,
+    Column("proposal_id", String, primary_key=True),
+    Column("round_id", String, ForeignKey("rounds.round_id"), nullable=False),
+    Column("kind", String, nullable=False),
+    Column("payload", JSON, nullable=False),
+    Column("reason", Text, nullable=False),
+    Column("status", String, nullable=False),
+    Column("created_at", String, nullable=False),
+)
+reviews = Table(
+    "reviews",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("proposal_id", String, ForeignKey("proposals.proposal_id"), nullable=False),
+    Column("decision", String, nullable=False),
+    Column("reason", Text),
+    Column("reviewed_by", String, nullable=False),
+    Column("reviewed_at", String, nullable=False),
+)
+improver_calls = Table(
+    "improver_calls",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("round_id", String, nullable=False),
+    Column("model", String, nullable=False),
+    Column("input_tokens", Integer, nullable=False),
+    Column("output_tokens", Integer, nullable=False),
+    Column("cost", Float, nullable=False),
+    Column("at", String, nullable=False),
+)
+grades = Table(
+    "grades",
+    metadata,
+    Column("claim_id", String, ForeignKey("claims.claim_id"), primary_key=True),
+    Column("value", JSON, nullable=False),
 )
 
 

@@ -73,6 +73,9 @@ export function RunPanel({
           <p className="muted">
             {words(run.status)} · {run.n} agents · {run.model} ·{" "}
             {run.reasoning_effort} reasoning
+            {run.version_id !== null
+              ? ` · version ${String(run.version_id)}`
+              : ""}
           </p>
         </div>
         <span className={"run-status " + run.status}>{words(run.status)}</span>

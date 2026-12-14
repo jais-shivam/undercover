@@ -9,6 +9,7 @@ from sqlalchemy.engine import Connection
 
 from backend import database as db
 from backend import records
+from backend.configuration import current_version, version_row
 from backend.contracts import RunCreate
 
 router = APIRouter(prefix="/api")
@@ -73,6 +74,9 @@ def create_run(conn: Connection, body: RunCreate) -> dict:
         raise HTTPException(409, "A dispatch or evaluation is already running")
     run_id = uuid4().hex
     started_at = records.now()
+    configuration = (
+        current_version(conn) if body.version == 0 else version_row(conn, body.version)
+    )
     if body.kind == "dispatch":
         claim_ids = dispatch_sources(conn, body.exclude)
         work = [(claim_id, position) for position, claim_id in enumerate(claim_ids)]
@@ -110,8 +114,10 @@ def create_run(conn: Connection, body: RunCreate) -> dict:
             kind=body.kind,
             status="running",
             n=body.n,
-            model=body.model,
-            reasoning_effort=body.reasoning_effort,
+            model=configuration["model"],
+            reasoning_effort=configuration["reasoning_effort"],
+            version_id=configuration["version"],
+            round_id=body.round_id or None,
             set_name=body.set_name or None,
             size=body.size or None,
             started_at=started_at,
@@ -124,7 +130,13 @@ def create_run(conn: Connection, body: RunCreate) -> dict:
             for claim_id, position in work
         ],
     )
-    return {"run_id": run_id, "claim_ids": [claim_id for claim_id, _ in work]}
+    return {
+        "run_id": run_id,
+        "claim_ids": [claim_id for claim_id, _ in work],
+        "version": configuration["version"],
+        "model": configuration["model"],
+        "reasoning_effort": configuration["reasoning_effort"],
+    }
 
 
 def run_totals(conn: Connection, run_id: str) -> tuple[float, float]:

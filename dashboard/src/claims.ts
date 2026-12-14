@@ -60,6 +60,7 @@ export interface Claim extends Summary {
     payout: number;
     rationale: string;
     policy_section: string;
+    payout_approval_limit?: number;
   } | null;
   sign_off: Approval | null;
   payment: {
@@ -94,6 +95,11 @@ export interface RunClaim {
   agent?: { outcome: Outcome; payout: number };
   right?: boolean;
   mistake_cost?: number;
+  grade?: number | null;
+  letter?: string | null;
+  same_grounds?: number | null;
+  same_section?: number | null;
+  judge_cost?: number;
 }
 export interface RunDetail {
   run_id: string;
@@ -102,6 +108,8 @@ export interface RunDetail {
   n: number;
   model: string;
   reasoning_effort: string;
+  version_id: number | null;
+  round_id: string | null;
   set_name: string | null;
   size: string | null;
   started_at: string;
@@ -117,6 +125,76 @@ export interface RunDetail {
   model_cost_per_claim?: number;
   time_per_claim?: number;
   run_seconds?: number;
+  grade?: number | null;
+  judge_cost?: number;
+}
+export interface VersionScores {
+  runs: number;
+  decision_accuracy: number | null;
+  accuracy: number | null;
+  cost_of_mistakes: number | null;
+  straight_through: number | null;
+  model_cost_per_claim: number | null;
+  time_per_claim: number | null;
+  grade: number | null;
+}
+export interface ConfigurationVersion {
+  version: number;
+  instructions: string;
+  model: string;
+  reasoning_effort: string;
+  reason: string;
+  proposed_by: string;
+  approved_by: string | null;
+  created_at: string;
+  approved_at: string | null;
+  scores: { evaluation: VersionScores; held_out: VersionScores };
+  changes: {
+    instructions: { kind: "added" | "removed"; text: string }[];
+    model: { from: string; to: string };
+    reasoning_effort: { from: string; to: string };
+  } | null;
+}
+export interface ConfigurationHistory {
+  current_version: number;
+  versions: ConfigurationVersion[];
+}
+export interface BusinessSettings {
+  payout_approval_limit: number;
+  objectives: { accuracy: number; grade: number };
+  noise: {
+    accuracy: number;
+    grade: number;
+    model_cost_per_claim: number;
+    time_per_claim: number;
+  };
+  tolerance: {
+    accuracy: number;
+    grade: number;
+    model_cost_per_claim: number;
+    time_per_claim: number;
+  };
+  round_limit: number;
+  improver_concurrency: number;
+}
+export interface ModelAllowance {
+  model: string;
+  reasoning_efforts: string[];
+  input_price_per_million: number;
+  output_price_per_million: number;
+}
+export interface SettingsHistoryEntry {
+  id: number;
+  key: string;
+  old_value: unknown;
+  new_value: unknown;
+  changed_by: string;
+  changed_at: string;
+}
+export interface SettingsResponse {
+  values: BusinessSettings;
+  models: ModelAllowance[];
+  history: SettingsHistoryEntry[];
 }
 export const money = (amount: number) =>
   amount.toLocaleString("en-US", { style: "currency", currency: "USD" });

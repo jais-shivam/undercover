@@ -1,5 +1,7 @@
 """Reseed the product's business records and checkpoints."""
 
+import os
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import delete, table
@@ -10,6 +12,7 @@ from backend.source import DATA, read_json
 
 
 def seed() -> int:
+    seeded_at = datetime.now(UTC).isoformat()
     with db.transaction(write=True) as conn:
         if conn.dialect.name == "postgresql":
             conn.execute(CreateSchema("undercover", if_not_exists=True))
@@ -26,12 +29,30 @@ def seed() -> int:
         for row in read_json(f"{name}.json")
     }
     refs.update(
-        {name: read_json(f"{name}.json") for name in ("plans", "company", "handlers")}
+        {
+            name: read_json(f"{name}.json")
+            for name in ("plans", "company", "handlers", "improvement")
+        }
+    )
+    free_model = os.getenv("MODEL_NAME")
+    refs["models"] = (
+        [
+            {
+                "model": free_model,
+                "reasoning_efforts": ["default"],
+                "input_price_per_million": 0,
+                "output_price_per_million": 0,
+            }
+        ]
+        if free_model
+        else read_json("models.json")
     )
     refs["wording"] = (DATA / "policy_wording.md").read_text(encoding="utf-8")
     refs["instructions"] = (
         Path(__file__).with_name("instructions.md").read_text(encoding="utf-8")
     )
+    refs["recipe"] = (Path(__file__).with_name("recipe.md")).read_text(encoding="utf-8")
+    refs["current_version"] = 1
     held_out = read_json("evals/held_out_claims.json")
     evaluation_keys = read_json("evals/decisions.json")
     held_out_keys = read_json("evals/held_out_decisions.json")
@@ -78,6 +99,7 @@ def seed() -> int:
                     "decision": row["decision"],
                     "payout": row["payout"],
                     "reason": row["reason"],
+                    "reference": row["reference"],
                     "tiny": row["tiny"],
                 }
                 for set_name, rows in (
@@ -85,6 +107,48 @@ def seed() -> int:
                     ("held_out", held_out_keys),
                 )
                 for row in rows
+            ],
+        )
+        model = free_model or "openai/gpt-6-luna"
+        effort = "default" if free_model else "low"
+        conn.execute(
+            db.configuration_versions.insert(),
+            {
+                "version": 1,
+                "instructions": refs["instructions"],
+                "model": model,
+                "reasoning_effort": effort,
+                "reason": "The claim agent as delivered.",
+                "proposed_by": "UnderCover",
+                "approved_by": "UnderCover",
+                "created_at": seeded_at,
+                "approved_at": seeded_at,
+            },
+        )
+        conn.execute(
+            db.recipes.insert(),
+            {
+                "version": 1,
+                "recipe": refs["recipe"],
+                "reason": "The lab's first recipe.",
+                "proposed_by": "UnderCover",
+                "approved_by": "UnderCover",
+                "created_at": seeded_at,
+                "approved_at": seeded_at,
+            },
+        )
+        improvement = refs["improvement"]
+        conn.execute(
+            db.settings.insert(),
+            [
+                {"key": key, "value": improvement[key]}
+                for key in (
+                    "objectives",
+                    "noise",
+                    "tolerance",
+                    "round_limit",
+                    "improver_concurrency",
+                )
             ],
         )
     return len(records)

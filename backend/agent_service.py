@@ -14,7 +14,7 @@ router = APIRouter(prefix="/api")
 CONFLICT = 409
 
 
-def forward(path: str, body: DispatchStart) -> dict:
+def forward(path: str, body: DispatchStart | EvaluationStart) -> dict:
     address = os.getenv("UNDERCOVER_AGENT", DEFAULT_AGENT)
     try:
         response = httpx.post(f"{address}{path}", json=body.model_dump(), timeout=10)

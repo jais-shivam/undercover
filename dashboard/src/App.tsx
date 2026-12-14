@@ -2,57 +2,13 @@ import { useState } from "react";
 import { LoginScreen } from "./auth";
 import { useAuth } from "./authContext";
 import { ClaimDetail } from "./ClaimDetail";
-import {
-  ApiError,
-  effortFor,
-  money,
-  readApi,
-  statuses,
-  useResource,
-} from "./claims";
+import { ApiError, money, readApi, statuses, useResource } from "./claims";
 import type { RunDetail, Status, Summary } from "./claims";
-import { ModelSelect } from "./ModelSelect";
+import { Configuration } from "./Configuration";
 import { RunPanel } from "./RunPanel";
 import { Scoreboard } from "./Scoreboard";
+import { Settings } from "./Settings";
 import "./style.css";
-
-function Instructions() {
-  const { value, error, refresh } = useResource<{
-    instructions: string;
-    wording: string;
-  }>("instructions");
-  return (
-    <main className="workspace instructions">
-      <h1>Agent instructions</h1>
-      {error && (
-        <button
-          type="button"
-          onClick={() => {
-            refresh();
-          }}
-        >
-          Retry loading instructions
-        </button>
-      )}
-      {value ? (
-        <>
-          <section className="panel">
-            <h2>Claim handling</h2>
-            <div className="prose">{value.instructions}</div>
-          </section>
-          <section className="panel">
-            <details>
-              <summary>Policy wording</summary>
-              <div className="prose">{value.wording}</div>
-            </details>
-          </section>
-        </>
-      ) : (
-        <p>Loading instructions…</p>
-      )}
-    </main>
-  );
-}
 
 function Metrics({
   claims,
@@ -98,7 +54,6 @@ function StartDispatch({
   readonly onStarted: () => void;
 }) {
   const [n, setN] = useState(3);
-  const [model, setModel] = useState("openai/gpt-6-luna");
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
   async function start() {
@@ -108,11 +63,7 @@ function StartDispatch({
       await readApi("dispatches", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          n,
-          model,
-          reasoning_effort: effortFor(model),
-        }),
+        body: JSON.stringify({ n }),
       });
       onStarted();
     } catch (cause) {
@@ -142,12 +93,6 @@ function StartDispatch({
           }}
         />
       </label>
-      <ModelSelect
-        value={model}
-        onChange={(value) => {
-          setModel(value);
-        }}
-      />
       <button
         type="button"
         className="primary"
@@ -268,9 +213,9 @@ function Queue({
 
 export function App() {
   const { session, handler, loading, signOut } = useAuth();
-  const [page, setPage] = useState<"queue" | "scoreboard" | "instructions">(
-    "queue",
-  );
+  const [page, setPage] = useState<
+    "queue" | "scoreboard" | "configuration" | "settings"
+  >("queue");
   const [focusClaim, setFocusClaim] = useState<string>();
   function openClaim(claimId: string) {
     setFocusClaim(claimId);
@@ -310,12 +255,21 @@ export function App() {
             </button>
             <button
               type="button"
-              aria-current={page === "instructions" ? "page" : undefined}
+              aria-current={page === "configuration" ? "page" : undefined}
               onClick={() => {
-                setPage("instructions");
+                setPage("configuration");
               }}
             >
-              Agent instructions
+              Configuration
+            </button>
+            <button
+              type="button"
+              aria-current={page === "settings" ? "page" : undefined}
+              onClick={() => {
+                setPage("settings");
+              }}
+            >
+              Settings
             </button>
           </nav>
           {handler && (
@@ -341,7 +295,8 @@ export function App() {
         />
       )}
       {page === "scoreboard" && <Scoreboard onOpen={openClaim} />}
-      {page === "instructions" && <Instructions />}
+      {page === "configuration" && <Configuration />}
+      {page === "settings" && <Settings />}
     </>
   );
 }

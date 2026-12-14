@@ -8,6 +8,7 @@ from backend import database as db
 from backend import records
 from backend.agent_service import router as agent_service_router
 from backend.auth import current_handler, senior_handler
+from backend.configuration import router as configuration_router
 from backend.contracts import (
     Attempt,
     DecisionWrite,
@@ -21,10 +22,13 @@ from backend.contracts import (
 from backend.notify import notify
 from backend.payout import Calculation, calculate
 from backend.runs import router
+from backend.settings import router as settings_router
 
 app = FastAPI(title="UnderCover")
 app.include_router(router)
 app.include_router(agent_service_router)
+app.include_router(configuration_router)
+app.include_router(settings_router)
 
 
 @app.get("/api/health", operation_id="health")

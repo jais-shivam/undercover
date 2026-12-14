@@ -10,11 +10,21 @@ from agent import __main__ as command
 from agent import api, dispatcher, service
 from agent.__main__ import main as cli
 from agent.tests.stubs import ScriptedModel, decision, stub
-from agent.worker import Worker
+from agent.worker import DispatchJob, Worker, WorkOptions
 from backend.contracts import RunCreate
 from backend.database import checkpoints
 
 CLAIM = "CLM-1001"
+
+
+def job(run_id: str):
+    return DispatchJob(
+        run_id=run_id,
+        claims=[CLAIM],
+        n=1,
+        model_name="openai/gpt-6-luna",
+        reasoning_effort="low",
+    )
 
 
 def create_run(kind: Literal["dispatch", "evaluation"] = "dispatch", n=3):
@@ -24,11 +34,11 @@ def create_run(kind: Literal["dispatch", "evaluation"] = "dispatch", n=3):
         RunCreate(
             kind=kind,
             n=n,
-            model="openai/gpt-6-luna",
-            reasoning_effort="low",
             set_name="",
             size="",
             exclude=[],
+            version=0,
+            round_id="",
         ).model_dump(),
     )
 
@@ -67,7 +77,7 @@ def test_rate_limit_retries_same_attempt_and_thread():
     with checkpoints() as saver:
         worker = Worker(saver_factory=lambda: saver)
         worker.llm = ScriptedModel(reply=reply)
-        worker.dispatch(run["run_id"], [CLAIM], 1, "openai/gpt-6-luna", "low")
+        worker.dispatch(job(run["run_id"]))
     claim = api.claim(CLAIM)
     assert calls == 2
     assert claim["attempts"] == 1
@@ -84,13 +94,7 @@ def test_exhausted_rate_limit_stays_in_progress_and_finishes_run():
     with checkpoints() as saver:
         worker = Worker(saver_factory=lambda: saver)
         worker.llm = ScriptedModel(reply=limited)
-        result = worker.dispatch(
-            run["run_id"],
-            [CLAIM],
-            1,
-            "openai/gpt-6-luna",
-            "low",
-        )
+        result = worker.dispatch(job(run["run_id"]))
     claim = api.claim(CLAIM)
     assert result["status"] == "finished"
     assert claim["status"] == "in_progress"
@@ -113,7 +117,7 @@ def test_other_failure_is_tried_once_more():
     with checkpoints() as saver:
         worker = Worker(saver_factory=lambda: saver)
         worker.llm = ScriptedModel(reply=reply)
-        worker.dispatch(run["run_id"], [CLAIM], 1, "openai/gpt-6-luna", "low")
+        worker.dispatch(job(run["run_id"]))
     claim = api.claim(CLAIM)
     assert calls == 2
     assert claim["attempts"] == 2
@@ -130,7 +134,7 @@ def test_second_other_failure_is_left_for_a_handler():
     with checkpoints() as saver:
         worker = Worker(saver_factory=lambda: saver)
         worker.llm = ScriptedModel(reply=reply)
-        result = worker.dispatch(run["run_id"], [CLAIM], 1, "openai/gpt-6-luna", "low")
+        result = worker.dispatch(job(run["run_id"]))
     claim = api.claim(CLAIM)
     assert result["status"] == "finished"
     assert claim["attempts"] == 2
@@ -144,8 +148,8 @@ def test_replaying_a_finished_claim_does_not_decide_twice():
     with checkpoints() as saver:
         worker = Worker(saver_factory=lambda: saver)
         worker.llm = ScriptedModel(reply=lambda config: decision(0, "refer"))
-        worker.dispatch(run["run_id"], [CLAIM], 1, "openai/gpt-6-luna", "low")
-        worker.work(CLAIM, llm=stub(decision(10, "approve")))
+        worker.dispatch(job(run["run_id"]))
+        worker.work(CLAIM, WorkOptions(llm=stub(decision(10, "approve"))))
     claim = api.claim(CLAIM)
     assert sum("Recorded decision" in step["message"] for step in claim["steps"]) == 1
     assert claim["decision"]["outcome"] == "refer"
@@ -167,8 +171,6 @@ def test_cli_and_service(monkeypatch):
             "/dispatches",
             json={
                 "n": 3,
-                "model": "openai/gpt-6-luna",
-                "reasoning_effort": "low",
             },
         )
         assert response.status_code == 202
@@ -192,8 +194,6 @@ def test_service_refuses_a_second_start():
                 "/dispatches",
                 json={
                     "n": 3,
-                    "model": "openai/gpt-6-luna",
-                    "reasoning_effort": "low",
                 },
             )
         finally:

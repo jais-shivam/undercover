@@ -34,6 +34,7 @@ class ClaimState(TypedDict):
     thread_id: str
     run_id: str | None
     model_name: str
+    version: int
     messages: Annotated[list[AnyMessage], add_messages]
     calls: int
     proposed: dict
@@ -58,7 +59,7 @@ def log(state: ClaimState, key: str, message: str) -> None:
 
 def read(state: ClaimState) -> dict:
     claim = api.claim(state["claim_id"])
-    guidance = api.request("GET", "instructions")
+    guidance = api.configuration(state["version"])
     evidence = {
         key: claim[key]
         for key in (

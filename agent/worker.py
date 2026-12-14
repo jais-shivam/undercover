@@ -1,6 +1,7 @@
 """Work one claim or a dispatched swarm of claims."""
 
 from collections import defaultdict
+from dataclasses import dataclass
 from threading import Lock
 from uuid import uuid4
 
@@ -11,9 +12,27 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from agent import api
 from agent.dispatcher import dispatch as run_dispatcher
 from agent.main import RunContext, continue_claim, run
-from agent.model import model, resolve
+from agent.model import model
 
 MODEL_ERRORS = (ModelRateLimitError, ModelTimeoutError)
+
+
+@dataclass(frozen=True)
+class WorkOptions:
+    run_id: str | None = None
+    llm: BaseChatModel | None = None
+    version: int | None = None
+    signed_only: bool = False
+
+
+@dataclass(frozen=True)
+class DispatchJob:
+    run_id: str
+    claims: list[str]
+    n: int
+    model_name: str
+    reasoning_effort: str
+    version: int = 1
 
 
 class Worker:
@@ -35,37 +54,40 @@ class Worker:
         self.run_lock = Lock()
         self.resuming: set[str] = set()
 
-    def work(
-        self,
-        claim_id: str,
-        *,
-        run_id: str | None = None,
-        llm: BaseChatModel | None = None,
-        model_name: str | None = None,
-        signed_only: bool = False,
-    ) -> dict:
+    def work(self, claim_id: str, options: WorkOptions | None = None) -> dict:
         """Continue or start one claim and record failures other than model waits."""
+        options = options or WorkOptions()
         with self.claim_locks[claim_id]:
             row = api.claim(claim_id)
             if row["status"] in ("decided", "waiting_for_sign_off"):
                 return row
-            if signed_only and (not row["sign_off"] or row["payment"]):
+            if options.signed_only and (not row["sign_off"] or row["payment"]):
                 return row
             thread = row["thread_id"] or uuid4().hex
-            model_name = model_name or resolve()[0]
-            context = RunContext(run_id=run_id, model_name=model_name)
+            configuration = api.configuration(options.version)
+            model_name = configuration["model"]
+            version = options.version or configuration["version"]
+            effort = configuration["reasoning_effort"]
+            context = RunContext(
+                run_id=options.run_id, model_name=model_name, version=version
+            )
+            selected_llm = options.llm or self.llm
+            if selected_llm is None:
+                selected_llm = self.llm_factory(
+                    name=model_name, reasoning_effort=effort
+                )
             try:
                 if row["thread_id"] and row["status"] != "waiting":
                     return continue_claim(
                         row,
-                        llm or self.llm,
+                        selected_llm,
                         self.saver_factory(),
                         context=context,
                     )
                 return run(
                     claim_id,
                     thread,
-                    llm or self.llm,
+                    selected_llm,
                     saver=self.saver_factory(),
                     context=context,
                 )
@@ -78,18 +100,18 @@ class Worker:
                 )
                 return {**failed, "error": message}
 
-    def work_once_more(self, claim_id: str, **options) -> dict:
+    def work_once_more(self, claim_id: str, options: WorkOptions | None = None) -> dict:
         """Try a claim twice for ordinary failures in the same dispatch."""
-        result = self.work(claim_id, **options)
+        result = self.work(claim_id, options)
         if "error" not in result:
             return result
-        return self.work(claim_id, **options)
+        return self.work(claim_id, options)
 
     def resume(self, claim_id: str) -> dict:
         """Resume a signed claim while keeping dispatches from selecting it."""
         self.resuming.add(claim_id)
         try:
-            return self.work(claim_id, signed_only=True)
+            return self.work(claim_id, WorkOptions(signed_only=True))
         finally:
             self.resuming.discard(claim_id)
 
@@ -97,25 +119,16 @@ class Worker:
         """Work one claim from the command line, with no run attribution."""
         return self.work_once_more(claim_id)
 
-    def dispatch(
-        self,
-        run_id: str,
-        claims: list[str],
-        n: int,
-        model_name: str,
-        reasoning_effort: str,
-    ) -> dict:
+    def dispatch(self, job: DispatchJob) -> dict:
         """Work a run's claims with up to N claim agents, then store its summary."""
         llm = self.llm or self.llm_factory(
-            name=model_name, reasoning_effort=reasoning_effort
+            name=job.model_name, reasoning_effort=job.reasoning_effort
         )
 
         def work_claim(claim_id: str) -> dict:
             result = self.work_once_more(
                 claim_id,
-                run_id=run_id,
-                llm=llm,
-                model_name=model_name,
+                WorkOptions(run_id=job.run_id, llm=llm, version=job.version),
             )
             return {
                 "claim_id": claim_id,
@@ -123,5 +136,5 @@ class Worker:
                 "error": result.get("error"),
             }
 
-        run_dispatcher(claims, n, work_claim)
-        return api.request("POST", f"runs/{run_id}/finish", {})
+        run_dispatcher(job.claims, job.n, work_claim)
+        return api.request("POST", f"runs/{job.run_id}/finish", {})

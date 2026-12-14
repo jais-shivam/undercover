@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from openai import APIStatusError
 
 from agent import api
-from agent.worker import Worker
+from agent.worker import DispatchJob, Worker
 from backend.contracts import DispatchStart, EvaluationStart
 from backend.database import checkpoint_store
 from backend.notify import DEFAULT_AGENT
@@ -60,7 +60,7 @@ def health() -> dict:
 def start_run(
     tasks: BackgroundTasks,
     request: Request,
-    body: DispatchStart,
+    body: DispatchStart | EvaluationStart,
     kind: str,
 ) -> dict:
     worker = request.app.state.worker
@@ -73,11 +73,11 @@ def start_run(
             {
                 "kind": kind,
                 "n": body.n,
-                "model": body.model,
-                "reasoning_effort": body.reasoning_effort,
                 "set_name": getattr(body, "set_name", ""),
                 "size": getattr(body, "size", ""),
                 "exclude": sorted(worker.resuming),
+                "version": 0,
+                "round_id": "",
             },
         )
     except api.Refused as exc:
@@ -90,11 +90,14 @@ def start_run(
     def finish() -> None:
         try:
             worker.dispatch(
-                created["run_id"],
-                created["claim_ids"],
-                body.n,
-                body.model,
-                body.reasoning_effort,
+                DispatchJob(
+                    run_id=created["run_id"],
+                    claims=created["claim_ids"],
+                    n=body.n,
+                    model_name=created["model"],
+                    reasoning_effort=created["reasoning_effort"],
+                    version=created["version"],
+                )
             )
         finally:
             worker.run_lock.release()

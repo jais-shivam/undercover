@@ -25,7 +25,7 @@ For real model calls, set `OPENROUTER_API_KEY`. The dashboard offers `openai/gpt
 
 ## Work claims
 
-On the queue page, choose 1 to 25 claim agents at once (3 by default), choose the model and select **Start dispatch**. The dispatcher works every waiting or in-progress claim, oldest submitted first. Only one dispatch or evaluation runs at a time. The run panel shows each claim's status, model cost and work time, and its finished summary shows approvals, declines, referrals, payouts waiting for sign-off, claims left for a handler and claims still in progress.
+On the queue page, choose 1 to 25 claim agents at once (3 by default) and select **Start dispatch**. The dispatcher uses the current configuration and works every waiting or in-progress claim, oldest submitted first. Only one dispatch or evaluation runs at a time. The run panel shows the configuration version, each claim's status, model cost and work time, and its finished summary shows approvals, declines, referrals, payouts waiting for sign-off, claims left for a handler and claims still in progress.
 
 With the app running, the single-claim command still works from a second terminal:
 
@@ -37,7 +37,9 @@ For an approval over the company limit, open the held claim, select the signing 
 
 ## Evaluations
 
-Open **Scoreboard**, choose 1 to 25 agents, a set (`Evaluation` or `Held out`) and a size (`Whole set` or the five `tiny` claims), then start. Evaluation copies get IDs such as `EVAL-<run prefix>-CLM-1007`. They stay out of the queue, cannot be signed off and have their checkpoints cleared when the evaluation finishes. A held payout counts as finished.
+Open **Scoreboard**, choose 1 to 25 agents, a set (`Evaluation` or `Held out`) and a size (`Whole set` or the five `tiny` claims), then start. The evaluation uses the current configuration. Evaluation copies get IDs such as `EVAL-<run prefix>-CLM-1007`. They stay out of the queue, cannot be signed off and have their checkpoints cleared when the evaluation finishes. A held payout counts as finished.
+
+**Configuration** lists every instruction, model and reasoning version with its held-out scores and a readable diff from the version before. **Settings** shows the approval limit, improvement objectives, noise, tolerance, spending limit, concurrency and allowed models. Dana can save changes; Marcus and Priya can review them. The appearance control stores light, dark or system in the browser.
 
 The Scoreboard lists evaluations newest first and shows decision accuracy, accuracy within one dollar, mistake cost, straight-through rate, model cost per claim, time per claim and whole-run time. Each evaluation opens to every claim's handler and agent decisions, highlights misses and links to the copy's claim page.
 

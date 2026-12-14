@@ -18,6 +18,7 @@ from backend.database import checkpoints
 class RunContext:
     run_id: str | None = None
     model_name: str | None = None
+    version: int | None = None
 
 
 def run(
@@ -62,6 +63,7 @@ def continue_claim(
                 "thread_id": thread_id,
                 "run_id": run_id,
                 "model_name": resolved_name,
+                "version": context.version if context and context.version else 1,
                 "calls": 0,
                 "proposed": {},
                 "status": claim["status"],

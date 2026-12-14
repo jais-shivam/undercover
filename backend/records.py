@@ -178,18 +178,25 @@ def decide(conn: Connection, claim_id: str, body: DecisionWrite) -> None:
     current(conn, claim_id, body.thread_id)
     decision = body.decision
     existing = saved(conn, db.decisions, claim_id)
-    if existing == decision.model_dump():
-        return
     if existing:
+        if {
+            key: value
+            for key, value in existing.items()
+            if key != "payout_approval_limit"
+        } == decision.model_dump():
+            return
         raise HTTPException(409, "A different decision is already recorded")
     if decision.outcome != "approve" and decision.payout:
         raise HTTPException(409, "A decline or referral must have a zero payout")
     status = "decided"
+    limit = reference(conn, "company")["payout_approval_limit"]
     if decision.outcome == "approve":
-        limit = reference(conn, "company")["payout_approval_limit"]
         status = "waiting_for_sign_off" if decision.payout > limit else "in_progress"
     conn.execute(
-        db.decisions.insert().values(claim_id=claim_id, value=decision.model_dump())
+        db.decisions.insert().values(
+            claim_id=claim_id,
+            value={**decision.model_dump(), "payout_approval_limit": limit},
+        )
     )
     update(conn, claim_id, status=status)
     timeline(
@@ -250,7 +257,10 @@ def pay(conn: Connection, claim_id: str, amount: float) -> None:
     if saved(conn, db.payments, claim_id):
         return
     approval = saved(conn, db.signoffs, claim_id)
-    if amount > reference(conn, "company")["payout_approval_limit"] and not approval:
+    limit = decision.get(
+        "payout_approval_limit", reference(conn, "company")["payout_approval_limit"]
+    )
+    if amount > limit and not approval:
         raise HTTPException(409, "Handler sign-off is required")
     conn.execute(
         db.payments.insert().values(
