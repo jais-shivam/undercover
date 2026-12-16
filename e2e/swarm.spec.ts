@@ -3,6 +3,20 @@ import { signIn } from "./auth";
 
 test.describe.configure({ mode: "serial" });
 
+interface RoundApi {
+  rounds: {
+    round_id: string;
+    status: string;
+    stage: string;
+    proposals: { status: string }[];
+    reviews: { reviewed_by: string; decision: string }[];
+  }[];
+}
+
+interface SettingsApi {
+  values: { round_limit: number };
+}
+
 test("starts a dispatch and an evaluation through the dashboard", async ({
   page,
   request,
@@ -114,4 +128,143 @@ test("an evaluation played through the API appears on the scoreboard", async ({
   await expect(
     page.getByRole("button", { name: "Sign off payout" }),
   ).toHaveCount(0);
+});
+
+test("reviews a round proposal, saves a setting and switches theme", async ({
+  page,
+  request,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await signIn(page);
+  await page.getByRole("button", { name: "Improvement" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Improvement" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Improvement" }),
+  ).toHaveAttribute("aria-current", "page");
+
+  await page.getByRole("button", { name: "Start improvement round" }).click();
+  await page.getByRole("button", { name: "Confirm start" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Review the configuration change" }),
+  ).toBeVisible();
+
+  let roundId = "";
+  await expect
+    .poll(async () => {
+      const data = (await (
+        await request.get("http://127.0.0.1:8010/api/rounds")
+      ).json()) as RoundApi;
+      roundId = data.rounds[0]?.round_id ?? "";
+      return data.rounds[0]?.proposals[0]?.status;
+    })
+    .toBe("waiting");
+
+  await page.getByRole("button", { name: "Approve proposal" }).click();
+  await page.getByRole("button", { name: "Confirm approval" }).click();
+  await expect(
+    page
+      .getByRole("region", { name: "Current round" })
+      .getByText("Candidate evaluations 1 of 3"),
+  ).toBeVisible();
+  await expect
+    .poll(async () => {
+      const data = (await (
+        await request.get("http://127.0.0.1:8010/api/rounds")
+      ).json()) as RoundApi;
+      const round = data.rounds.find((item) => item.round_id === roundId);
+      return {
+        proposal: round?.proposals[0]?.status,
+        review: round?.reviews[0]?.reviewed_by,
+        decision: round?.reviews[0]?.decision,
+        stage: round?.stage,
+      };
+    })
+    .toEqual({
+      proposal: "approved",
+      review: "Dana Whitfield",
+      decision: "approve",
+      stage: "candidate",
+    });
+
+  const controlsBefore = await page.getByLabel("Round controls").boundingBox();
+  const roundBefore = await page.getByLabel("Current round").boundingBox();
+  expect(controlsBefore).not.toBeNull();
+  expect(roundBefore).not.toBeNull();
+  expect((roundBefore?.x ?? 0) + (roundBefore?.width ?? 0)).toBeLessThanOrEqual(
+    1280,
+  );
+  const polled = await page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/rounds") &&
+      response.request().method() === "GET" &&
+      response.ok(),
+  );
+  await polled.finished();
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          resolve();
+        });
+      }),
+  );
+  const controlsAfter = await page.getByLabel("Round controls").boundingBox();
+  const roundAfter = await page.getByLabel("Current round").boundingBox();
+  expect(controlsAfter?.y).toBeCloseTo(controlsBefore?.y ?? 0, 0);
+  expect(roundAfter?.height).toBeCloseTo(roundBefore?.height ?? 0, 0);
+
+  const overflow = await page.evaluate(
+    () =>
+      document.documentElement.scrollWidth -
+      document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(1);
+
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("Round spending limit").fill("0.75");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.getByRole("button", { name: "Confirm save" }).click();
+  await expect
+    .poll(async () => {
+      const data = (await (
+        await request.get("http://127.0.0.1:8010/api/settings")
+      ).json()) as SettingsApi;
+      return data.values.round_limit;
+    })
+    .toBe(0.75);
+
+  await page.getByLabel("Theme").selectOption("dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Improvement" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Improvement" }),
+  ).toBeVisible();
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    ),
+  ).toBeLessThanOrEqual(1);
+
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByLabel("Theme").selectOption("light");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.getByRole("button", { name: "Improvement" }).click();
+  expect(
+    await page.evaluate(
+      () =>
+        document.documentElement.scrollWidth -
+        document.documentElement.clientWidth,
+    ),
+  ).toBeLessThanOrEqual(1);
+
+  const finished = await request.post(
+    "http://127.0.0.1:8010/api/rounds/" + roundId + "/finish",
+    { data: { reason: "E2E complete" } },
+  );
+  expect(finished.ok()).toBeTruthy();
 });

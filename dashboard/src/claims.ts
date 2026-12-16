@@ -149,11 +149,7 @@ export interface ConfigurationVersion {
   created_at: string;
   approved_at: string | null;
   scores: { evaluation: VersionScores; held_out: VersionScores };
-  changes: {
-    instructions: { kind: "added" | "removed"; text: string }[];
-    model: { from: string; to: string };
-    reasoning_effort: { from: string; to: string };
-  } | null;
+  changes: ConfigurationChanges | null;
 }
 export interface ConfigurationHistory {
   current_version: number;
@@ -195,6 +191,126 @@ export interface SettingsResponse {
   values: BusinessSettings;
   models: ModelAllowance[];
   history: SettingsHistoryEntry[];
+}
+export interface DiffLine {
+  kind: "added" | "removed";
+  text: string;
+}
+export interface ConfigurationChanges {
+  instructions: DiffLine[];
+  model: { from: string; to: string };
+  reasoning_effort: { from: string; to: string };
+}
+export interface RecipeChanges {
+  instructions: DiffLine[];
+}
+export type DiffChanges = ConfigurationChanges | RecipeChanges;
+export type RoundStatus = "running" | "waiting" | "finished" | "stopped";
+export type RoundStage =
+  | "baseline"
+  | "improver"
+  | "change_review"
+  | "candidate"
+  | "verdict"
+  | "recipe_review"
+  | "finished"
+  | "stopped";
+export type RoundVerdict = "kept" | "rolled_back";
+export interface VersionScoreSets {
+  evaluation: VersionScores;
+  held_out: VersionScores;
+}
+export interface RoundSettings {
+  objectives: BusinessSettings["objectives"];
+  noise: BusinessSettings["noise"];
+  tolerance: BusinessSettings["tolerance"];
+  round_limit: number;
+  improver_concurrency: number;
+}
+export interface RoundProposalPayload {
+  instructions?: string;
+  model?: string;
+  reasoning_effort?: string;
+  recipe?: string;
+  base_version?: number;
+}
+export interface RoundReviewEntry {
+  id: number;
+  proposal_id: string;
+  decision: "approve" | "reject";
+  reason: string | null;
+  reviewed_by: string;
+  reviewed_at: string;
+}
+export interface RoundProposal {
+  proposal_id: string;
+  round_id: string;
+  kind: "change" | "recipe";
+  payload: RoundProposalPayload;
+  reason: string;
+  status: "waiting" | "approved" | "rejected";
+  created_at: string;
+  changes: DiffChanges | null;
+  reviews: RoundReviewEntry[];
+}
+export interface RoundRun {
+  run_id: string;
+  kind: "dispatch" | "evaluation";
+  status: "running" | "finished" | "stopped";
+  set_name: string;
+  size: string;
+  version_id: number | null;
+  model: string;
+  n: number;
+  total_cost: number;
+  judge_cost: number;
+  started_at: string;
+  finished_at: string | null;
+}
+export interface RoundCostBreakdown {
+  improver: number;
+  evaluation: number;
+  judge: number;
+}
+export interface RoundRecord {
+  round_id: string;
+  status: RoundStatus;
+  stage: RoundStage;
+  recipe_version: number;
+  settings: RoundSettings;
+  version_id: number | null;
+  proposal_id: string | null;
+  before_scores: VersionScoreSets | null;
+  after_scores: VersionScoreSets | null;
+  verdict: RoundVerdict | null;
+  why: string;
+  started_at: string;
+  finished_at: string | null;
+  updated_at: string;
+  stop_requested: boolean;
+  cost: number;
+  cost_breakdown: RoundCostBreakdown;
+  proposal: RoundProposal | null;
+  proposals: RoundProposal[];
+  reviews: RoundReviewEntry[];
+  runs: RoundRun[];
+}
+export interface RecipeVersion {
+  version: number;
+  recipe: string;
+  reason: string;
+  proposed_by: string;
+  approved_by: string | null;
+  created_at: string;
+  approved_at: string | null;
+  round_id: string | null;
+  changes: RecipeChanges | null;
+}
+export interface RoundOverview {
+  rounds: RoundRecord[];
+  recipes: RecipeVersion[];
+  current_version: number;
+  versions: ConfigurationVersion[];
 }
 export const money = (amount: number) =>
   amount.toLocaleString("en-US", { style: "currency", currency: "USD" });

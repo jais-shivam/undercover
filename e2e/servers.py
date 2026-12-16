@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from backend.seed import seed
 
 DASHBOARD = "http://127.0.0.1:5174"
+BACKEND = "http://127.0.0.1:8010"
 PASSWORD = "test-password"
 
 auth_app = FastAPI()
@@ -58,7 +59,10 @@ def token(body: dict) -> dict:
     if not email or not body.get("password"):
         return JSONResponse(
             status_code=400,
-            content={"error": "invalid_grant", "error_description": "Invalid credentials"},
+            content={
+                "error": "invalid_grant",
+                "error_description": "Invalid credentials",
+            },
         )
     now = datetime.now(UTC)
     access = jwt.encode(
@@ -126,6 +130,13 @@ def judge(body: dict) -> dict:
 receiver = FastAPI()
 notifications = []
 starts = []
+round_requests = []
+
+
+def backend_post(path: str, body: dict) -> dict:
+    response = httpx.post(f"{BACKEND}/api/{path}", json=body, timeout=5)
+    response.raise_for_status()
+    return response.json()
 
 
 @receiver.get("/notifications")
@@ -164,6 +175,53 @@ def dispatch(body: dict):
 def evaluation(body: dict):
     starts.append({"kind": "evaluation", **body})
     return {"run_id": "stand-in-evaluation", "claim_ids": ["CLM-1001"]}
+
+
+@receiver.post("/rounds", status_code=202)
+def start_round():
+    created = backend_post("rounds/records", {})
+    round_id = created["round_id"]
+    proposal_id = "proposal-" + round_id
+    detail = backend_post(
+        f"rounds/{round_id}/proposals",
+        {
+            "proposal_id": proposal_id,
+            "kind": "change",
+            "payload": {
+                "instructions": (
+                    "Use the policy. Explain the claim in two or three sentences "
+                    "and cite the section that decides it."
+                ),
+                "model": "openai/gpt-6-luna",
+                "reasoning_effort": "medium",
+            },
+            "reason": "The wrong claims missed the policy section.",
+        },
+    )
+    round_requests.append({"kind": "start", "round_id": round_id})
+    return detail
+
+
+@receiver.post("/rounds/{round_id}/review")
+def review_round(round_id: str, body: dict):
+    round_requests.append({"kind": "review", "round_id": round_id, **body})
+    detail = backend_post(f"rounds/{round_id}/reviews", body)
+    if body["decision"] == "approve":
+        detail = backend_post(
+            f"rounds/{round_id}/stage",
+            {"status": "running", "stage": "candidate"},
+        )
+    return detail
+
+
+@receiver.post("/rounds/{round_id}/stop")
+def stop_round(round_id: str, body: dict):
+    round_requests.append({"kind": "stop", "round_id": round_id, **body})
+    stopped_by = body.get("stopped_by", "handler")
+    return backend_post(
+        f"rounds/{round_id}/stop-record",
+        {"reason": f"Stopped by {stopped_by}."},
+    )
 
 
 if __name__ == "__main__":

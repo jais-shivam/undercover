@@ -88,9 +88,9 @@ Build the Improvement page around backend round state, polling without discardin
 
 Senior handlers can approve or reject with an optional rejection reason; other handlers see disabled controls and the reason. All high-impact actions use the dashboard's own confirmation dialog. Loading, empty, and error states state the next action, and polling keeps stable dimensions.
 
-- [ ] Dashboard tests cover every round stage, proposal diff, recipe diff, chart, senior gating, approval, rejection reason, start, stop, and confirmation.
-- [ ] An end-to-end test signs in, starts a round through the backend, receives a proposal from the service stand-in, approves it through the UI and API, changes a setting, and switches theme.
-- [ ] Rounds remain usable at a laptop viewport in both themes without content jumping.
+- [x] Dashboard tests cover every round stage, proposal diff, recipe diff, chart, senior gating, approval, rejection reason, start, stop, and confirmation.
+- [x] An end-to-end test signs in, starts a round through the backend, receives a proposal from the service stand-in, approves it through the UI and API, changes a setting, and switches theme.
+- [x] Rounds remain usable at a laptop viewport in both themes without content jumping.
 
 ## Phase 6 - Enterprise polish, live checks and documentation
 

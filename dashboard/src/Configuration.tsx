@@ -1,5 +1,6 @@
 import { dateTime, percent, useResource } from "./claims";
 import type { ConfigurationHistory, VersionScores } from "./claims";
+import { ChangesDiff } from "./Diff";
 
 function ScoreSummary({
   label,
@@ -85,25 +86,10 @@ export function Configuration() {
               <ScoreSummary label="Held out" scores={version.scores.held_out} />
             </div>
             {version.changes ? (
-              <div className="diff">
-                <h3>Changes from version {version.version - 1}</h3>
-                <p>
-                  Model {version.changes.model.from} to{" "}
-                  {version.changes.model.to}; reasoning{" "}
-                  {version.changes.reasoning_effort.from} to{" "}
-                  {version.changes.reasoning_effort.to}.
-                </p>
-                <ul className="diff-lines" aria-label="Instruction changes">
-                  {version.changes.instructions.map((line, index) => (
-                    <li className={line.kind} key={line.kind + String(index)}>
-                      <span aria-hidden="true">
-                        {line.kind === "added" ? "+" : "−"}
-                      </span>{" "}
-                      {line.text}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+              <ChangesDiff
+                title={"Changes from version " + String(version.version - 1)}
+                changes={version.changes}
+              />
             ) : (
               <p className="muted">This is the starting configuration.</p>
             )}

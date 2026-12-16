@@ -5,6 +5,7 @@ import { ClaimDetail } from "./ClaimDetail";
 import { ApiError, money, readApi, statuses, useResource } from "./claims";
 import type { RunDetail, Status, Summary } from "./claims";
 import { Configuration } from "./Configuration";
+import { Improvement } from "./Improvement";
 import { RunPanel } from "./RunPanel";
 import { Scoreboard } from "./Scoreboard";
 import { Settings } from "./Settings";
@@ -214,7 +215,7 @@ function Queue({
 export function App() {
   const { session, handler, loading, signOut } = useAuth();
   const [page, setPage] = useState<
-    "queue" | "scoreboard" | "configuration" | "settings"
+    "queue" | "scoreboard" | "improvement" | "configuration" | "settings"
   >("queue");
   const [focusClaim, setFocusClaim] = useState<string>();
   function openClaim(claimId: string) {
@@ -252,6 +253,15 @@ export function App() {
               }}
             >
               Claims
+            </button>
+            <button
+              type="button"
+              aria-current={page === "improvement" ? "page" : undefined}
+              onClick={() => {
+                setPage("improvement");
+              }}
+            >
+              Improvement
             </button>
             <button
               type="button"
@@ -295,6 +305,7 @@ export function App() {
         />
       )}
       {page === "scoreboard" && <Scoreboard onOpen={openClaim} />}
+      {page === "improvement" && <Improvement />}
       {page === "configuration" && <Configuration />}
       {page === "settings" && <Settings />}
     </>
