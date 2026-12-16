@@ -17,6 +17,7 @@ from backend.database import checkpoints
 @dataclass(frozen=True)
 class RunContext:
     run_id: str | None = None
+    round_id: str | None = None
     model_name: str | None = None
     version: int | None = None
 
@@ -49,7 +50,12 @@ def continue_claim(
     try:
         with (
             storage as checkpointer,
-            claim_trace(claim_id, thread_id, run_id) as config,
+            claim_trace(
+                claim_id,
+                thread_id,
+                run_id,
+                context.round_id if context else None,
+            ) as config,
         ):
             graph = build_graph(llm, checkpointer)
             snapshot = graph.get_state(config)

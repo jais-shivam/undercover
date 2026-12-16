@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from agent import api
+from agent import api, improver_client
 from backend.auth import current_handler, senior_handler
 from backend.main import app
 
@@ -9,6 +9,7 @@ from backend.main import app
 @pytest.fixture(autouse=True)
 def backend_client(monkeypatch):
     monkeypatch.setattr(api, "backend", lambda: TestClient(app))
+    monkeypatch.setattr(improver_client, "backend", lambda: TestClient(app))
 
 
 @pytest.fixture(autouse=True)

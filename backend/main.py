@@ -21,6 +21,7 @@ from backend.contracts import (
 )
 from backend.notify import notify
 from backend.payout import Calculation, calculate
+from backend.rounds import router as rounds_router
 from backend.runs import router
 from backend.settings import router as settings_router
 
@@ -29,6 +30,7 @@ app.include_router(router)
 app.include_router(agent_service_router)
 app.include_router(configuration_router)
 app.include_router(settings_router)
+app.include_router(rounds_router)
 
 
 @app.get("/api/health", operation_id="health")

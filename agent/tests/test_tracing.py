@@ -73,3 +73,53 @@ def test_trace_keeps_claim_session_and_adds_run_tag(monkeypatch):
     assert recorder.sessions == ["CLM-1001/one"]
     assert recorder.tags == [["run-123"]]
     assert attributes["tags"] == ["run-123"]
+
+
+def test_round_evaluation_claim_is_tagged_with_round_and_run(monkeypatch):
+    recorder = Recorder()
+    attributes = {}
+
+    def propagate(**kwargs):
+        attributes.update(kwargs)
+        return nullcontext()
+
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "stub")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "stub")
+    monkeypatch.setattr(tracing, "CallbackHandler", lambda: recorder)
+    monkeypatch.setattr(tracing, "propagate_attributes", propagate)
+    monkeypatch.setattr(tracing, "get_client", Mock())
+    main.run(
+        "CLM-1001",
+        "round-thread",
+        stub(decision(0, "refer")),
+        context=main.RunContext(run_id="run-123", round_id="round-456"),
+    )
+    assert recorder.sessions == ["CLM-1001/round-thread"]
+    assert recorder.tags == [["run-123", "round-456"]]
+    assert attributes == {
+        "session_id": "CLM-1001/round-thread",
+        "tags": ["run-123", "round-456"],
+    }
+
+
+def test_improver_work_uses_one_round_session(monkeypatch):
+    attributes = {}
+
+    def propagate(**kwargs):
+        attributes.update(kwargs)
+        return nullcontext()
+
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "stub")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "stub")
+    monkeypatch.setattr(tracing, "CallbackHandler", Recorder)
+    monkeypatch.setattr(tracing, "propagate_attributes", propagate)
+    monkeypatch.setattr(tracing, "get_client", Mock())
+    with tracing.improver_trace("round-456") as config:
+        assert config.get("metadata") == {
+            "langfuse_session_id": "round/round-456",
+            "langfuse_tags": ["round-456"],
+        }
+    assert attributes == {
+        "session_id": "round/round-456",
+        "tags": ["round-456"],
+    }

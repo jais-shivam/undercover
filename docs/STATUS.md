@@ -45,6 +45,10 @@ When an evaluation finishes, the backend grades each decided explanation with Je
 
 The Scoreboard lists evaluations newest first and shows decision accuracy, accuracy within one dollar, average grade, judge cost, mistake cost, straight-through rate, model cost per claim, time per claim and whole-run time. Each evaluation opens to every claim's handler and agent decisions, grade letter, same-grounds and same-section checks, highlights misses and links to the copy's claim page. A check renders yes at 0.5 or above.
 
+## Improvement rounds
+
+The agent service runs improvement rounds with a durable improver thread. A round snapshots the improvement settings and recipe, fills missing whole-set baseline runs, and pauses for a senior handler's review before creating a version. The improver has four tools, cannot propose a model or effort outside the allowed list, is capped at 30 model calls, and records its cost separately from evaluation and judge cost. An evaluation that would exceed the round limit is refused; one cut short by the limit stops without starting more claims and is rolled back. Approved changes are evaluated once on the evaluation set and twice on the held-out set, then kept or rolled back by the configured rule. Stopping before a verdict leaves the current version unchanged; stopping after a verdict keeps it. The service exposes `POST /rounds`, `POST /rounds/{round_id}/review` and `POST /rounds/{round_id}/stop`, and the backend exposes the round read, budget and state routes. Langfuse uses one session for each round's improver work and tags evaluation claims with both round and run.
+
 ## Recovery and connections
 
 A stopped dispatch leaves each claim on its own thread and attempt. The next dispatch picks up claims left in progress and starts waiting claims. Rate limits and timeouts retry the same claim from its saved step; exhausted retries leave the claim in progress for the next dispatch. Other failures return the claim to waiting for one more try in the same dispatch. If both fail, a handler sees the claim in the queue.

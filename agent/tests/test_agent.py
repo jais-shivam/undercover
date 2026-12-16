@@ -191,3 +191,20 @@ def test_malformed_tool_call_is_not_replayed_to_the_provider():
     for reply in (msg for msg in messages if isinstance(msg, AIMessage)):
         assert not reply.invalid_tool_calls
         assert "partial" not in str(reply.additional_kwargs)
+
+
+def test_claim_client_has_no_score_or_round_operations():
+    names = {name for name in dir(api) if not name.startswith("_")}
+    forbidden = {
+        "overview",
+        "round_record",
+        "round_view",
+        "budget",
+        "create_round",
+        "review",
+        "verdict",
+        "stop",
+        "scores",
+        "answer_key",
+    }
+    assert names.isdisjoint(forbidden)

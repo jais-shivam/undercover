@@ -23,6 +23,7 @@ def model(
     name: str | None = None,
     reasoning_effort: str | None = None,
     output_tokens: int = 1600,
+    timeout: int = 120,
 ) -> ChatOpenAI:
     resolved_name, resolved_effort = resolve(name, reasoning_effort)
     return ChatOpenAI(
@@ -31,6 +32,25 @@ def model(
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
         reasoning_effort=resolved_effort,
         max_completion_tokens=output_tokens,
-        timeout=120,
+        timeout=timeout,
         max_retries=2,
+    )
+
+
+def improver_model() -> ChatOpenAI:
+    """Resolve the improver model: Luna at medium, or the free route when set."""
+    configured = os.getenv("MODEL_NAME")
+    if configured:
+        resolved_name, resolved_effort = resolve(configured)
+        return model(
+            name=resolved_name,
+            reasoning_effort=resolved_effort,
+            output_tokens=2400,
+            timeout=300,
+        )
+    return model(
+        name=DEFAULT_MODEL,
+        reasoning_effort="medium",
+        output_tokens=2400,
+        timeout=300,
     )

@@ -1,6 +1,7 @@
 """Work one claim or a dispatched swarm of claims."""
 
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from threading import Lock
 from uuid import uuid4
@@ -20,6 +21,7 @@ MODEL_ERRORS = (ModelRateLimitError, ModelTimeoutError)
 @dataclass(frozen=True)
 class WorkOptions:
     run_id: str | None = None
+    round_id: str | None = None
     llm: BaseChatModel | None = None
     version: int | None = None
     signed_only: bool = False
@@ -33,6 +35,9 @@ class DispatchJob:
     model_name: str
     reasoning_effort: str
     version: int = 1
+    round_id: str | None = None
+    should_stop: Callable[[], bool] | None = None
+    stop_run: Callable[[str], dict] | None = None
 
 
 class Worker:
@@ -52,6 +57,7 @@ class Worker:
         self.llm_factory = llm_factory or model
         self.claim_locks = defaultdict(Lock)
         self.run_lock = Lock()
+        self.active: str | None = None
         self.resuming: set[str] = set()
 
     def work(self, claim_id: str, options: WorkOptions | None = None) -> dict:
@@ -69,7 +75,10 @@ class Worker:
             version = options.version or configuration["version"]
             effort = configuration["reasoning_effort"]
             context = RunContext(
-                run_id=options.run_id, model_name=model_name, version=version
+                run_id=options.run_id,
+                round_id=options.round_id,
+                model_name=model_name,
+                version=version,
             )
             selected_llm = options.llm or self.llm
             if selected_llm is None:
@@ -124,11 +133,21 @@ class Worker:
         llm = self.llm or self.llm_factory(
             name=job.model_name, reasoning_effort=job.reasoning_effort
         )
+        halted = False
 
         def work_claim(claim_id: str) -> dict:
+            nonlocal halted
+            if job.should_stop is not None and job.should_stop():
+                halted = True
+                return {"claim_id": claim_id, "status": "stopped", "error": None}
             result = self.work_once_more(
                 claim_id,
-                WorkOptions(run_id=job.run_id, llm=llm, version=job.version),
+                WorkOptions(
+                    run_id=job.run_id,
+                    round_id=job.round_id,
+                    llm=llm,
+                    version=job.version,
+                ),
             )
             return {
                 "claim_id": claim_id,
@@ -137,4 +156,8 @@ class Worker:
             }
 
         run_dispatcher(job.claims, job.n, work_claim)
+        if job.should_stop is not None and job.should_stop():
+            halted = True
+        if halted and job.stop_run is not None:
+            return job.stop_run(job.run_id)
         return api.request("POST", f"runs/{job.run_id}/finish", {})

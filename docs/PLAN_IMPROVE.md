@@ -65,22 +65,22 @@ Add `agent/improver.py` as a LangChain `create_agent` on Luna at medium effort, 
 
 `read_results` receives the current configuration and scores, wrong and five weakest right evaluation claims with handler reasons and references and judge checks, earlier rounds, frozen objectives, noise, tolerance, rule, remaining budget, and allowed models. It receives held-out scores only. Validate models before an interrupt so an invalid proposal returns directly to the improver. On approval, create the candidate version; after the three evaluations, apply the keep-or-rollback rule and record the verdict. The improver then proposes a recipe version, shown as a diff.
 
-- [ ] A proposal changes nothing until approved; rejection text returns to the improver and it may propose again.
-- [ ] An invalid model or effort returns a tool response without reaching a handler or recording a version.
-- [ ] A review or start is refused while a dispatch or evaluation runs, with nothing recorded.
-- [ ] A waiting round releases the one-work rule; only one round remains open at a time.
-- [ ] A round snapshots its improvement settings, and a later settings change does not alter it.
-- [ ] Baseline evaluations fill only the missing whole-set runs needed for one evaluation-set and two held-out runs.
-- [ ] Version scores count only whole-set evaluation runs created by rounds.
-- [ ] The held-out data boundary test proves the improver view contains held-out scores but no claims, reasons, or references.
-- [ ] Hand-computed tests cover keep, rollback by objective, rollback by tolerance, rollback by no improvement, and rollback with no grade.
-- [ ] The round estimate uses the highest observed per-claim cost for the model, or the current model scaled by the larger input and output price ratio.
-- [ ] Budgets cover improver calls, evaluations, and judge costs; an over-limit evaluation is refused, and a limit reached mid-run stops it with no further claims and status `stopped`.
-- [ ] Stopping before a verdict leaves the current version unchanged; stopping after a verdict keeps it.
-- [ ] A restart stops active work but preserves a round waiting for approval; its durable thread resumes from the review.
-- [ ] A round with no proposal finishes without a tried version.
-- [ ] Langfuse puts the round's improver work in one session and tags its evaluation claims with both round and run.
-- [ ] Each nested evaluation dispatcher runs in a fresh `contextvars.Context`.
+- [x] A proposal changes nothing until approved; rejection text returns to the improver and it may propose again.
+- [x] An invalid model or effort returns a tool response without reaching a handler or recording a version.
+- [x] A review or start is refused while a dispatch or evaluation runs, with nothing recorded.
+- [x] A waiting round releases the one-work rule; only one round remains open at a time.
+- [x] A round snapshots its improvement settings, and a later settings change does not alter it.
+- [x] Baseline evaluations fill only the missing whole-set runs needed for one evaluation-set and two held-out runs.
+- [x] Version scores count only whole-set evaluation runs created by rounds.
+- [x] The held-out data boundary test proves the improver view contains held-out scores but no claims, reasons, or references.
+- [x] Hand-computed tests cover keep, rollback by objective, rollback by tolerance, rollback by no improvement, and rollback with no grade.
+- [x] The round estimate uses the highest observed per-claim cost for the model, or the current model scaled by the larger input and output price ratio.
+- [x] Budgets cover improver calls, evaluations, and judge costs; an over-limit evaluation is refused, and a limit reached mid-run stops it with no further claims and status `stopped`.
+- [x] Stopping before a verdict leaves the current version unchanged; stopping after a verdict keeps it.
+- [x] A restart stops active work but preserves a round waiting for approval; its durable thread resumes from the review.
+- [x] A round with no proposal finishes without a tried version.
+- [x] Langfuse puts the round's improver work in one session and tags its evaluation claims with both round and run.
+- [x] Each nested evaluation dispatcher runs in a fresh `contextvars.Context`.
 
 ## Phase 5 - Improvement page and dashboard workflow
 

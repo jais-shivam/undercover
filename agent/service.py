@@ -11,9 +11,15 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from openai import APIStatusError
 
-from agent import api
+from agent import api, improver_client
+from agent.rounds import RoundRunner
 from agent.worker import DispatchJob, Worker
-from backend.contracts import DispatchStart, EvaluationStart
+from backend.contracts import (
+    DispatchStart,
+    EvaluationStart,
+    RoundReviewWrite,
+    RoundStopRequest,
+)
 from backend.database import checkpoint_store
 from backend.notify import DEFAULT_AGENT
 
@@ -22,16 +28,35 @@ STARTUP_ATTEMPTS = 10
 
 
 def stop_stale_runs() -> None:
-    """Mark runs left running by an earlier agent process as stopped."""
+    """Mark runs and rounds left working by an earlier process as stopped."""
     for attempt in range(STARTUP_ATTEMPTS):
         try:
             api.request("POST", "runs/stop-active", {})
+            improver_client.stop_active()
             return
         except Exception as exc:
             if attempt == STARTUP_ATTEMPTS - 1:
-                logger.warning("Could not stop stale runs at startup: %s", exc)
+                logger.warning("Could not stop stale work at startup: %s", exc)
             else:
                 time.sleep(0.5)
+
+
+def acquire_work(worker: Worker, label: str) -> None:
+    """Reserve the worker's single active slot with a readable refusal."""
+    if worker.run_lock.acquire(blocking=False):
+        worker.active = label
+        return
+    running = worker.active
+    if running:
+        article = "An" if running[0].lower() in "aeiou" else "A"
+        raise HTTPException(409, f"{article} {running} is already running")
+    raise HTTPException(409, "A dispatch or evaluation is already running")
+
+
+def release_work(worker: Worker) -> None:
+    """Release the single active slot after background work ends."""
+    worker.active = None
+    worker.run_lock.release()
 
 
 @asynccontextmanager
@@ -64,8 +89,7 @@ def start_run(
     kind: str,
 ) -> dict:
     worker = request.app.state.worker
-    if not worker.run_lock.acquire(blocking=False):
-        raise HTTPException(409, "A dispatch or evaluation is already running")
+    acquire_work(worker, kind)
     try:
         created = api.request(
             "POST",
@@ -81,10 +105,10 @@ def start_run(
             },
         )
     except api.Refused as exc:
-        worker.run_lock.release()
+        release_work(worker)
         raise HTTPException(409, str(exc)) from exc
     except Exception:
-        worker.run_lock.release()
+        release_work(worker)
         raise
 
     def finish() -> None:
@@ -100,7 +124,7 @@ def start_run(
                 )
             )
         finally:
-            worker.run_lock.release()
+            release_work(worker)
 
     tasks.add_task(finish)
     return created
@@ -116,6 +140,74 @@ def dispatch(body: DispatchStart, tasks: BackgroundTasks, request: Request) -> d
 def evaluation(body: EvaluationStart, tasks: BackgroundTasks, request: Request) -> dict:
     """Create an evaluation through the backend and work it in the background."""
     return start_run(tasks, request, body, "evaluation")
+
+
+@app.post("/rounds", operation_id="run_round", status_code=202)
+def start_round(tasks: BackgroundTasks, request: Request) -> dict:
+    """Create an improvement round and run it in the background."""
+    worker = request.app.state.worker
+    acquire_work(worker, "improvement round")
+    try:
+        created = improver_client.create_round()
+    except improver_client.Refused as exc:
+        release_work(worker)
+        raise HTTPException(409, str(exc)) from exc
+    except Exception:
+        release_work(worker)
+        raise
+
+    def finish() -> None:
+        try:
+            RoundRunner(worker).start(created["round_id"])
+        finally:
+            release_work(worker)
+
+    tasks.add_task(finish)
+    return created
+
+
+@app.post("/rounds/{round_id}/review", operation_id="review_round")
+def review_round(
+    round_id: str,
+    body: RoundReviewWrite,
+    tasks: BackgroundTasks,
+    request: Request,
+) -> dict:
+    """Record a handler's review and resume the round's durable thread."""
+    worker = request.app.state.worker
+    acquire_work(worker, "improvement round")
+    try:
+        reviewed = improver_client.review(
+            round_id,
+            body.proposal_id,
+            body.decision,
+            body.reason,
+            body.reviewed_by,
+        )
+    except improver_client.Refused as exc:
+        release_work(worker)
+        raise HTTPException(409, str(exc)) from exc
+    except Exception:
+        release_work(worker)
+        raise
+
+    def finish() -> None:
+        try:
+            RoundRunner(worker).resume(round_id, body.decision, body.reason)
+        finally:
+            release_work(worker)
+
+    tasks.add_task(finish)
+    return reviewed
+
+
+@app.post("/rounds/{round_id}/stop", operation_id="stop_round")
+def stop_round(round_id: str, body: RoundStopRequest) -> dict:
+    """Stop an open round and keep its current version unchanged."""
+    try:
+        return improver_client.stop(round_id, f"Stopped by {body.stopped_by}.")
+    except improver_client.Refused as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.post("/runs/claims/{claim_id}", operation_id="run_claim")

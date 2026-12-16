@@ -438,3 +438,16 @@ def finish(run_id: str) -> dict:
             for thread in threads:
                 saver.delete_thread(thread)
     return result
+
+
+@router.post("/runs/{run_id}/stop", operation_id="stop_run")
+def stop(run_id: str) -> dict:
+    """Stop one run without grading its remaining work."""
+    with db.transaction(write=True) as conn:
+        run_row(conn, run_id, lock=True)
+        conn.execute(
+            db.runs.update()
+            .where(db.runs.c.run_id == run_id)
+            .values(status="stopped", finished_at=records.now())
+        )
+        return run_detail(conn, run_id)
