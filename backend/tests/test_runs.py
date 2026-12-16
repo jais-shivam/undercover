@@ -18,6 +18,20 @@ from backend.main import app
 client = TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def stub_judge(monkeypatch):
+    monkeypatch.setattr(
+        "backend.judge.grade",
+        lambda *args, **kwargs: {
+            "grade": 2.0,
+            "letter": "B",
+            "same_grounds": 0.8,
+            "same_section": 0.7,
+            "judge_cost": 0.0002,
+        },
+    )
+
+
 def run_body(
     kind: Literal["dispatch", "evaluation"] = "dispatch",
     n=3,
@@ -228,6 +242,15 @@ def test_scores_are_hand_computed():
     assert evaluation["model_cost_per_claim"] == pytest.approx(0.01)
     assert evaluation["time_per_claim"] == pytest.approx(6)
     assert evaluation["run_seconds"] == pytest.approx(10)
+    assert evaluation["grade"] == pytest.approx(2.0)
+    assert evaluation["judge_cost"] == pytest.approx(0.001)
+    assert all(row["letter"] == "B" for row in evaluation["claims"])
+    assert all(
+        row["same_grounds"] == pytest.approx(0.8) for row in evaluation["claims"]
+    )
+    assert all(
+        row["same_section"] == pytest.approx(0.7) for row in evaluation["claims"]
+    )
     misses = [row for row in evaluation["claims"] if not row["right"]]
     assert {row["source_claim_id"] for row in misses} == {"CLM-1020", "CLM-1021"}
 

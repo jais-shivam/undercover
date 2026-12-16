@@ -50,14 +50,14 @@ Create the versioned configuration and settings store. Seed version 1 from the c
 
 Add a backend-only judge module using Jev `typesafe/jev-1.13`, OpenRouter's Decisions endpoint, the lab's three questions, a 10-second per-call timeout, no SDK retries, and parallel grading. Read the decisions origin once from `OPENROUTER_DECISIONS_URL`, defaulting to `https://openrouter.ai`, and pass it as `server_url` on each call. Grade during evaluation completion, never during claim execution or ordinary reads.
 
-- [ ] The letter is the highest-probability grade; the numeric grade remains Jev's score rather than a rounded letter.
-- [ ] `same_grounds` and `same_section` retain their probabilities and render yes at 0.5 or above.
-- [ ] An undecided claim receives F locally without a judge call.
-- [ ] A failed judge call or free-model evaluation is not graded and is excluded from the grade average.
-- [ ] Judge cost is stored separately from claim-agent cost and shown on evaluations and the Scoreboard.
-- [ ] Grading 25 claims in parallel completes within the existing 30-second finish window.
-- [ ] Scoreboard tests cover a hand-computed average, omitted ungraded claims, every checks field, and judge cost.
-- [ ] A local judge stand-in supports end-to-end tests.
+- [x] The letter is the highest-probability grade; the numeric grade remains Jev's score rather than a rounded letter.
+- [x] `same_grounds` and `same_section` retain their probabilities and render yes at 0.5 or above.
+- [x] An undecided claim receives F locally without a judge call.
+- [x] A failed judge call or free-model evaluation is not graded and is excluded from the grade average.
+- [x] Judge cost is stored separately from claim-agent cost and shown on evaluations and the Scoreboard.
+- [x] Grading 25 claims in parallel completes within the existing 30-second finish window.
+- [x] Scoreboard tests cover a hand-computed average, omitted ungraded claims, every checks field, and judge cost.
+- [x] A local judge stand-in supports end-to-end tests.
 
 ## Phase 4 - Durable improver and round engine
 

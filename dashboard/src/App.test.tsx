@@ -148,6 +148,8 @@ const evaluation: RunDetail = {
   model_cost_per_claim: 0.01,
   time_per_claim: 2,
   run_seconds: 10,
+  grade: 1.8,
+  judge_cost: 0.0003,
   claims: [
     {
       claim_id: "EVAL-run-eval-CLM-1007",
@@ -168,6 +170,10 @@ const evaluation: RunDetail = {
       agent: { outcome: "approve", payout: 50 },
       right: true,
       mistake_cost: 0,
+      grade: 2.4,
+      letter: "B",
+      same_grounds: 0.86,
+      same_section: 0.91,
     },
     {
       claim_id: "EVAL-run-eval-CLM-1021",
@@ -188,6 +194,10 @@ const evaluation: RunDetail = {
       agent: { outcome: "approve", payout: 835 },
       right: false,
       mistake_cost: 10,
+      grade: 1.2,
+      letter: "C",
+      same_grounds: 0.45,
+      same_section: 0.62,
     },
   ],
 };
@@ -449,6 +459,12 @@ it("starts an evaluation and shows every measure, misses and claim links", async
   expect(screen.getAllByText("80.0%")).toHaveLength(2);
   expect(screen.getByText("$1,510.00")).toBeDefined();
   expect(screen.getByText("Whole run")).toBeDefined();
+  expect(screen.getByText("Judge cost")).toBeDefined();
+  expect(screen.getByText("1.80")).toBeDefined();
+  expect(screen.getByText("$0.0003")).toBeDefined();
+  expect(screen.getByText("B · 2.40")).toBeDefined();
+  expect(screen.getByText("Yes · 86.0%")).toBeDefined();
+  expect(screen.getByText("No · 45.0%")).toBeDefined();
   const miss = screen.getByText("Miss").closest("tr");
   expect(miss?.className).toBe("miss");
   fireEvent.click(

@@ -12,10 +12,29 @@ import {
 } from "./claims";
 import type { RunDetail } from "./claims";
 
+function grade(letter?: string | null, value?: number | null) {
+  if (!letter) return "Not graded";
+  return value === null || value === undefined
+    ? letter
+    : letter + " · " + value.toFixed(2);
+}
+
+function check(value?: number | null) {
+  if (value === null || value === undefined) return "—";
+  return (value >= 0.5 ? "Yes" : "No") + " · " + percent(value);
+}
+
 function Measures({ run }: { readonly run: RunDetail }) {
   const measures = [
     ["Decision accuracy", percent(run.decision_accuracy ?? 0)],
     ["Accuracy", percent(run.accuracy ?? 0)],
+    [
+      "Grade",
+      run.grade === null || run.grade === undefined
+        ? "Not graded"
+        : run.grade.toFixed(2),
+    ],
+    ["Judge cost", modelCost(run.judge_cost ?? 0)],
     ["Cost of mistakes", money(run.cost_of_mistakes ?? 0)],
     ["Straight through", percent(run.straight_through ?? 0)],
     ["Model cost / claim", modelCost(run.model_cost_per_claim ?? 0)],
@@ -66,6 +85,9 @@ function Evaluation({
               <th>Handler</th>
               <th>Agent</th>
               <th>Result</th>
+              <th>Grade</th>
+              <th>Grounds</th>
+              <th>Section</th>
               <th>Cost</th>
               <th>Time</th>
             </tr>
@@ -98,6 +120,9 @@ function Evaluation({
                       " · " + money(agent.payout)}
                   </td>
                   <td>{claim.right ? "Right" : "Miss"}</td>
+                  <td>{grade(claim.letter, claim.grade)}</td>
+                  <td>{check(claim.same_grounds)}</td>
+                  <td>{check(claim.same_section)}</td>
                   <td>{modelCost(claim.cost)}</td>
                   <td>{duration(claim.seconds)}</td>
                 </tr>

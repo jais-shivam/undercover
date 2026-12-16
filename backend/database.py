@@ -86,6 +86,7 @@ runs = Table(
     Column("reasoning_effort", String, nullable=False),
     Column("version_id", Integer),
     Column("round_id", String),
+    Column("judge_cost", Float),
     Column("set_name", String),
     Column("size", String),
     Column("started_at", String, nullable=False),

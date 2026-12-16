@@ -1,6 +1,6 @@
 # Running UnderCover
 
-The claims workspace supports the queue, claim evidence, agent activity, read-only instructions, handler sign-off and payment records. Handlers start dispatches and evaluations from the dashboard. A model-free dispatcher works each run's claims with up to N claim agents, while each claim keeps its own durable thread. The Scoreboard compares the agent with the handlers' saved decisions.
+The claims workspace supports the queue, claim evidence, agent activity, versioned configuration, handler sign-off and payment records. Handlers start dispatches and evaluations from the dashboard. A model-free dispatcher works each run's claims with up to N claim agents, while each claim keeps its own durable thread. The Scoreboard compares the agent with the handlers' saved decisions and grades its explanations against the handlers' reasons.
 
 ## Start the app
 
@@ -21,7 +21,7 @@ Handlers sign in with their Supabase account. Set `VITE_SUPABASE_URL` and `VITE_
 
 The seed and development commands read the root `.env` file when present. Set `DATABASE_URL` to the Supabase **session pooler** connection string to use the `undercover` schema. With the variable absent, records and checkpoints use the local `undercover.sqlite3` file. `UNDERCOVER_SQLITE` selects another local file.
 
-For real model calls, set `OPENROUTER_API_KEY`. The dashboard offers `openai/gpt-6-luna` with low reasoning effort and `openrouter/free` with no reasoning effort. The optional `MODEL_NAME` selects another model for single-claim and environment runs. Langfuse tracing uses `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`. The agent and backend addresses can be overridden with `UNDERCOVER_AGENT` and `UNDERCOVER_BACKEND`.
+For real model calls, set `OPENROUTER_API_KEY`. The dashboard offers `openai/gpt-6-luna` with low reasoning effort and `openrouter/free` with no reasoning effort. The optional `MODEL_NAME` selects another model for single-claim and environment runs; with it set, the judge is skipped. The judge uses Jev `typesafe/jev-1.13` through OpenRouter's Decisions endpoint. `OPENROUTER_DECISIONS_URL` overrides the decisions origin; it defaults to `https://openrouter.ai`. Langfuse tracing uses `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL`. The agent and backend addresses can be overridden with `UNDERCOVER_AGENT` and `UNDERCOVER_BACKEND`.
 
 ## Work claims
 
@@ -41,7 +41,9 @@ Open **Scoreboard**, choose 1 to 25 agents, a set (`Evaluation` or `Held out`) a
 
 **Configuration** lists every instruction, model and reasoning version with its held-out scores and a readable diff from the version before. **Settings** shows the approval limit, improvement objectives, noise, tolerance, spending limit, concurrency and allowed models. Dana can save changes; Marcus and Priya can review them. The appearance control stores light, dark or system in the browser.
 
-The Scoreboard lists evaluations newest first and shows decision accuracy, accuracy within one dollar, mistake cost, straight-through rate, model cost per claim, time per claim and whole-run time. Each evaluation opens to every claim's handler and agent decisions, highlights misses and links to the copy's claim page.
+When an evaluation finishes, the backend grades each decided explanation with Jev in parallel, using a ten-second timeout and no SDK retries. An undecided claim receives F locally. A failed judge call or a free-model evaluation stays ungraded and is left out of the grade average. Judge cost is stored separately from claim-agent cost.
+
+The Scoreboard lists evaluations newest first and shows decision accuracy, accuracy within one dollar, average grade, judge cost, mistake cost, straight-through rate, model cost per claim, time per claim and whole-run time. Each evaluation opens to every claim's handler and agent decisions, grade letter, same-grounds and same-section checks, highlights misses and links to the copy's claim page. A check renders yes at 0.5 or above.
 
 ## Recovery and connections
 
@@ -51,8 +53,8 @@ The agent service shares at most four checkpoint connections across its claim ag
 
 ## Verification
 
-`npm run check` uses stub models and no provider keys. It covers dispatcher concurrency, rate-limit and timeout retry, exhausted retries, a second try after another failure, run selection and summaries, cost and work-time attribution, evaluation copy isolation, held-out `tiny` selection, sign-off refusal, checkpoint clearing and hand-computed scores. Playwright starts isolated services on ports 5174, 8010 and 8003; it confirms dashboard dispatch and evaluation starts reach the stand-in and an evaluation played through the API appears on the Scoreboard.
+`npm run check` uses stub models, a local judge stand-in and no provider keys. It covers dispatcher concurrency, rate-limit and timeout retry, exhausted retries, a second try after another failure, run selection and summaries, cost and work-time attribution, evaluation copy isolation, held-out `tiny` selection, sign-off refusal, checkpoint clearing and hand-computed scores. It also covers the judge's score and letter, local F grades, failed and free-model exclusions, separate judge cost, and grading 25 claims in parallel. Playwright starts isolated services on ports 5174, 8010, 8003, 8004 and 8005; it confirms dashboard dispatch and evaluation starts reach the stand-in, an evaluation played through the API appears with grades on the Scoreboard, and sign-in and sign-off still work.
 
-The latest local verification passed with 51 Python tests at 90% coverage, six dashboard tests at 93% statement coverage, and three Playwright tests. Set `.env` aside before running the check when the development database should not be touched.
+The latest local verification passed with 69 Python tests at 93% coverage, 14 dashboard tests at 82% statement coverage, and three Playwright tests. Set `.env` aside before running the check when the development database should not be touched.
 
 Live model acceptance depends on OpenRouter credit and rate limits. Use GPT-6 Luna first. If OpenRouter returns HTTP 402, repeat the same runs through the OpenRouter Free selector and record the deviation here. The default and free runs cost the same per claim at any N; the free model limits requests per minute, so a lower N may be needed.

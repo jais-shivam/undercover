@@ -99,6 +99,12 @@ test("an evaluation played through the API appears on the scoreboard", async ({
   await expect(panel.getByText("Model cost / claim")).toBeVisible();
   await expect(panel.getByText("Time / claim")).toBeVisible();
   await expect(panel.getByText("Whole run")).toBeVisible();
+  await expect(panel.getByText("Grade", { exact: true }).first()).toBeVisible();
+  await expect(panel.getByText("Judge cost")).toBeVisible();
+  await expect(panel.getByText("$0.0005")).toBeVisible();
+  await expect(panel.getByText("B · 2.00").first()).toBeVisible();
+  await expect(panel.getByText("Yes · 80.0%").first()).toBeVisible();
+  await expect(panel.getByText("Yes · 70.0%").first()).toBeVisible();
   await expect(panel.getByText("Miss", { exact: true }).first()).toBeVisible();
   await panel.getByRole("button", { name: /EVAL-/ }).first().click();
   await expect(

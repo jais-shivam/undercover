@@ -16,8 +16,16 @@ export default defineConfig({
       url: "http://127.0.0.1:8004/auth/v1/.well-known/jwks.json",
     },
     {
+      command: "uv run -m e2e.servers judge",
+      url: "http://127.0.0.1:8005/health",
+    },
+    {
       command: "uv run -m e2e.servers backend",
       url: "http://127.0.0.1:8010/api/health",
+      env: {
+        OPENROUTER_API_KEY: "e2e",
+        OPENROUTER_DECISIONS_URL: "http://127.0.0.1:8005",
+      },
     },
     {
       command: "npx vite dashboard --host 127.0.0.1 --port 5174 --strictPort",

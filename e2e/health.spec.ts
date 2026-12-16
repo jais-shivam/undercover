@@ -53,8 +53,8 @@ test("handler signs a held payout and the agent receives the committed sign-off"
         payment: null,
       },
     ]);
-  await page.getByRole("button", { name: "Agent instructions" }).click();
+  await page.getByRole("button", { name: "Configuration" }).click();
   await expect(
-    page.getByRole("heading", { name: "Claim handling" }),
+    page.getByRole("heading", { name: "Configuration" }),
   ).toBeVisible();
 });

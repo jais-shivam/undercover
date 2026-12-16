@@ -97,6 +97,32 @@ def user() -> dict:
     return {"id": "e2e", "aud": "authenticated"}
 
 
+judge_app = FastAPI()
+
+
+@judge_app.get("/health")
+def judge_health() -> dict:
+    return {"status": "ok"}
+
+
+@judge_app.post("/api/alpha/decisions")
+def judge(body: dict) -> dict:
+    return {
+        "id": "e2e-judge",
+        "model": body.get("model", "typesafe/jev-1.13"),
+        "answers": {
+            "grade": {
+                "type": "score",
+                "probabilities": {"0": 0.05, "1": 0.15, "2": 0.7, "3": 0.1},
+                "score": 2.0,
+            },
+            "same_grounds": {"type": "noul", "noul": 0.8},
+            "same_section": {"type": "noul", "noul": 0.7},
+        },
+        "usage": {"input_tokens": 100, "output_tokens": 10, "cost": 0.0001},
+    }
+
+
 receiver = FastAPI()
 notifications = []
 starts = []
@@ -143,6 +169,8 @@ def evaluation(body: dict):
 if __name__ == "__main__":
     if sys.argv[1] == "auth":
         uvicorn.run(auth_app, host="127.0.0.1", port=8004)
+    elif sys.argv[1] == "judge":
+        uvicorn.run(judge_app, host="127.0.0.1", port=8005)
     elif sys.argv[1] == "receiver":
         uvicorn.run(receiver, host="127.0.0.1", port=8003)
     else:

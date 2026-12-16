@@ -11,6 +11,7 @@ from backend import database as db
 from backend import records
 from backend.configuration import current_version, version_row
 from backend.contracts import RunCreate
+from backend.judge import grade_evaluation
 
 router = APIRouter(prefix="/api")
 WRONGFUL_DECLINE = 1500.0
@@ -202,6 +203,9 @@ def run_claims(conn: Connection, run_id: str) -> list[dict]:
                 db.claim_work.c.claim_id == claim_id,
             )
         )
+        grade = conn.scalar(
+            select(db.grades.c.value).where(db.grades.c.claim_id == claim_id)
+        )
         result.append(
             {
                 "claim_id": claim_id,
@@ -213,6 +217,7 @@ def run_claims(conn: Connection, run_id: str) -> list[dict]:
                 "decision": decision,
                 "cost": float(cost or 0),
                 "seconds": float(seconds or 0),
+                **(grade or {}),
             }
         )
     return result
@@ -262,6 +267,7 @@ def scores(
             }
         )
     count = len(rows) or 1
+    graded = [row for row in rows if row.get("grade") is not None]
     return {
         "claims": rows,
         "decision_accuracy": sum(
@@ -273,6 +279,12 @@ def scores(
         "straight_through": sum(r["agent"]["outcome"] != "refer" for r in rows) / count,
         "model_cost_per_claim": cost / count,
         "time_per_claim": seconds / count,
+        "grade": (
+            round(sum(row["grade"] for row in graded) / len(graded), 4)
+            if graded
+            else None
+        ),
+        "judge_cost": run["judge_cost"] or 0.0,
         "run_seconds": run_seconds(conn, run),
         "total_cost": cost,
         "total_seconds": seconds,
@@ -413,6 +425,7 @@ def read(run_id: str) -> dict:
 @router.post("/runs/{run_id}/finish", operation_id="finish_run")
 def finish(run_id: str) -> dict:
     """Store the record-built summary and finish a run."""
+    grade_evaluation(run_id)
     with db.transaction(write=True) as conn:
         result = finish_run(conn, run_id)
         threads = [
