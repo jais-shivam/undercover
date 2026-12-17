@@ -1,5 +1,6 @@
-import { useEffect, useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import type { ReactNode } from "react";
+import { Button } from "./ui";
 
 export function ConfirmDialog({
   title,
@@ -19,6 +20,14 @@ export function ConfirmDialog({
   readonly children: ReactNode;
 }) {
   const titleId = useId();
+  const dialog = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    dialog.current?.focus();
+    return () => {
+      previous?.focus();
+    };
+  }, []);
   useEffect(() => {
     function close(event: KeyboardEvent) {
       if (event.key === "Escape" && !busy) onCancel();
@@ -31,25 +40,26 @@ export function ConfirmDialog({
   return (
     <div className="dialog-backdrop">
       <div
+        ref={dialog}
         className="dialog panel"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
       >
         <h2 id={titleId}>{title}</h2>
         <div className="dialog-copy">{children}</div>
         <div className="dialog-actions">
-          <button type="button" disabled={busy} onClick={onCancel}>
+          <Button disabled={busy} onClick={onCancel}>
             Cancel
-          </button>
-          <button
-            type="button"
-            className={"primary" + (danger ? " danger" : "")}
+          </Button>
+          <Button
+            variant={danger ? "danger" : "primary"}
             disabled={busy}
             onClick={onConfirm}
           >
             {busy ? "Working…" : confirmLabel}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

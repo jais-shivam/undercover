@@ -96,15 +96,15 @@ Senior handlers can approve or reject with an optional rejection reason; other h
 
 Introduce shared page headers, spacing, tables, buttons, status labels, dialogs, and empty, loading, and error components. Bring the queue, claim detail, run panel, and Scoreboard to the same standard without changing their existing behavior. Right-align numeric table values with units and keep status colors accessible. Reserve layout space during polling. Draw the version chart in SVG with no new library.
 
-- [ ] Every page follows `docs/BRAND.md` in light and dark mode, navigation shows the current page, and existing workflows retain their behavior.
+- [x] Every page follows `docs/BRAND.md` in light and dark mode, navigation shows the current page, and existing workflows retain their behavior.
 - [ ] Screenshots of every page in both themes are reviewed once by a fresh subagent acting as a senior product designer; resulting findings are fixed.
-- [ ] `npm run check` exits 0 with `.env` moved aside and provider, auth, and judge variables unset.
+- [x] `npm run check` exits 0 with `.env` moved aside and provider, auth, and judge variables unset.
 - [ ] After one seed, Supabase sign-in works with the three manually created users and sign-ups disabled.
 - [ ] Dana runs two live rounds: reject the first proposal with a reason, approve the next proposal, then approve the remaining reviews. Rounds, scores, verdicts, costs, diffs, and Langfuse sessions appear correctly.
 - [ ] The spread and size of version 1's two held-out-run differences are reported beside the noise and tolerance.
 - [ ] A live N=25 dispatch records its current version; Marcus cannot sign off its held payout or change settings; Dana can sign it off and payment completes.
 - [ ] Live spend on Luna is reported and remains under `$1`.
-- [ ] `docs/SPEC.md`, `docs/TECH_STACK.md`, `docs/PROCESS.md`, `docs/CODE_STANDARDS.md`, `docs/STATUS.md`, and `data/README.md` describe the delivered auth, judge, versions, improver, settings, commands, environment variables, and limits.
+- [x] `docs/SPEC.md`, `docs/TECH_STACK.md`, `docs/PROCESS.md`, `docs/CODE_STANDARDS.md`, `docs/STATUS.md`, and `data/README.md` describe the delivered auth, judge, versions, improver, settings, commands, environment variables, and limits.
 
 ## Test Plan
 

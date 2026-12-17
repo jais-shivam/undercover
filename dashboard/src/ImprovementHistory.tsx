@@ -12,6 +12,7 @@ import {
   statusLabel,
   verdictLabel,
 } from "./roundHelpers";
+import { StatusLabel } from "./ui";
 
 function chartPoints(versions: ConfigurationVersion[]) {
   const points: { version: number; accuracy: number; grade: number | null }[] =
@@ -196,9 +197,10 @@ export function RoundHistory({ rounds }: { readonly rounds: RoundRecord[] }) {
                   {round.recipe_version}
                 </p>
               </div>
-              <span className={"round-status " + round.status}>
-                {statusLabel(round.status)}
-              </span>
+              <StatusLabel
+                label={statusLabel(round.status)}
+                tone={round.status}
+              />
             </div>
             <p>{round.why || stageSummary(round)}</p>
             <div className="history-facts">

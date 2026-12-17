@@ -8,8 +8,18 @@ import type {
   SettingsHistoryEntry,
   SettingsResponse,
 } from "./claims";
+import { ConfirmDialog } from "./ConfirmDialog";
 import { useTheme } from "./theme";
 import type { Theme } from "./theme";
+import {
+  Button,
+  ErrorState,
+  InlineNotice,
+  LoadingState,
+  NumericCell,
+  PageHeader,
+  TableWrap,
+} from "./ui";
 
 function number(form: FormData, name: string) {
   return Number(form.get(name));
@@ -166,10 +176,10 @@ function SettingsForm({
         </section>
       ))}
       <div className="settings-actions">
-        <button className="primary" type="submit" disabled={!senior || saving}>
+        <Button variant="primary" type="submit" disabled={!senior || saving}>
           {saving ? "Saving…" : "Save settings"}
-        </button>
-        {error && <p role="alert">{error}</p>}
+        </Button>
+        {error && <InlineNotice>{error}</InlineNotice>}
       </div>
     </form>
   );
@@ -200,30 +210,35 @@ function History({ history }: { readonly history: SettingsHistoryEntry[] }) {
     <section className="panel">
       <h2>Settings history</h2>
       {history.length ? (
-        <table className="score-table">
-          <thead>
-            <tr>
-              <th>Setting</th>
-              <th>Change</th>
-              <th>Who</th>
-              <th>When</th>
-            </tr>
-          </thead>
-          <tbody>
-            {history.map((entry) => (
-              <tr key={entry.id}>
-                <td>{entry.key.replaceAll("_", " ")}</td>
-                <td>
-                  {String(entry.old_value)} → {String(entry.new_value)}
-                </td>
-                <td>{entry.changed_by}</td>
-                <td>{dateTime(entry.changed_at)}</td>
+        <TableWrap>
+          <table className="score-table">
+            <thead>
+              <tr>
+                <th>Setting</th>
+                <th className="numeric">Change</th>
+                <th>Who</th>
+                <th>When</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {history.map((entry) => (
+                <tr key={entry.id}>
+                  <td>{entry.key.replaceAll("_", " ")}</td>
+                  <NumericCell>
+                    {String(entry.old_value)} → {String(entry.new_value)}
+                  </NumericCell>
+                  <td>{entry.changed_by}</td>
+                  <td>{dateTime(entry.changed_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </TableWrap>
       ) : (
-        <p className="muted">No settings have changed since the seed.</p>
+        <p className="muted">
+          No settings have changed since the seed. Save a change above to record
+          it here.
+        </p>
       )}
     </section>
   );
@@ -257,6 +272,7 @@ export function Settings() {
       setError(
         cause instanceof Error ? cause.message : "Settings were not saved.",
       );
+      setConfirming(false);
     } finally {
       setSaving(false);
     }
@@ -273,21 +289,30 @@ export function Settings() {
 
   if (resource.error)
     return (
-      <main className="workspace">
-        <h1>Settings</h1>
-        <p role="alert">Unable to load the settings.</p>
+      <main className="workspace page-stack">
+        <PageHeader
+          title="Settings"
+          intro="Review the business limits, improvement rules, and models the agent may use."
+        />
+        <ErrorState inline>Unable to load the settings.</ErrorState>
       </main>
     );
   if (!resource.value)
     return (
-      <main className="workspace">
-        <h1>Settings</h1>
-        <p>Loading settings…</p>
+      <main className="workspace page-stack">
+        <PageHeader
+          title="Settings"
+          intro="Review the business limits, improvement rules, and models the agent may use."
+        />
+        <LoadingState label="Loading settings…" />
       </main>
     );
   return (
-    <main className="workspace settings-page">
-      <h1>Settings</h1>
+    <main className="workspace settings-page page-stack">
+      <PageHeader
+        title="Settings"
+        intro="Review the business limits, improvement rules, and models the agent may use."
+      />
       {!senior && (
         <p className="permission-note">
           Only a senior handler can change these settings. You can still review
@@ -321,35 +346,22 @@ export function Settings() {
       </section>
       <History history={resource.value.history} />
       {confirming && (
-        <div className="dialog-backdrop">
-          <div className="dialog panel" role="dialog" aria-modal="true">
-            <h2>Save settings?</h2>
-            <p>
-              The new approval limit is {money(pendingLimit)}. Existing
-              decisions keep the limit they recorded.
-            </p>
-            <div className="dialog-actions">
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirming(false);
-                }}
-              >
-                Cancel
-              </button>
-              <button
-                className="primary"
-                type="button"
-                disabled={saving}
-                onClick={() => {
-                  void save();
-                }}
-              >
-                Confirm save
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmDialog
+          title="Save settings?"
+          confirmLabel="Confirm save"
+          busy={saving}
+          onCancel={() => {
+            setConfirming(false);
+          }}
+          onConfirm={() => {
+            void save();
+          }}
+        >
+          <p>
+            The new approval limit is {money(pendingLimit)}. Existing decisions
+            keep the limit they recorded.
+          </p>
+        </ConfirmDialog>
       )}
     </main>
   );

@@ -9,6 +9,14 @@ import {
   words,
 } from "./claims";
 import type { Claim } from "./claims";
+import { claimTone } from "./status";
+import {
+  Button,
+  ErrorState,
+  InlineNotice,
+  LoadingState,
+  StatusLabel,
+} from "./ui";
 
 function SignOffForm({
   claim,
@@ -37,16 +45,15 @@ function SignOffForm({
   return (
     <div className="sign-form">
       {handler?.can_approve_over_limit ? (
-        <button
-          type="button"
-          className="primary"
+        <Button
+          variant="primary"
           disabled={busy}
           onClick={() => {
             void sign();
           }}
         >
           Sign off payout
-        </button>
+        </Button>
       ) : (
         <p className="permission-note">
           Only a handler authorized to approve payouts over the company limit
@@ -54,7 +61,9 @@ function SignOffForm({
         </p>
       )}
       {failed && (
-        <p role="alert">Sign-off could not be saved. Please try again.</p>
+        <InlineNotice>
+          Sign-off could not be saved. Please try again.
+        </InlineNotice>
       )}
     </div>
   );
@@ -127,21 +136,40 @@ export function ClaimDetail({
   } = useResource<Claim>("claims/" + id, 800);
   if (!claim)
     return (
-      <section className="panel" aria-live="polite">
-        {error ? "Unable to load the claim." : "Loading claim…"}
-      </section>
+      <>
+        {error ? (
+          <ErrorState
+            title="Unable to load the claim."
+            action={
+              <Button
+                onClick={() => {
+                  refresh();
+                }}
+              >
+                Retry
+              </Button>
+            }
+          />
+        ) : (
+          <LoadingState label="Loading claim…" />
+        )}
+      </>
     );
   const evaluationCopy = Boolean(claim.source_claim_id);
   const shownStatus =
     evaluationCopy && claim.status === "waiting_for_sign_off"
       ? "Decided"
       : statuses[claim.status];
+  const shownTone =
+    evaluationCopy && claim.status === "waiting_for_sign_off"
+      ? "finished"
+      : claimTone(claim.status);
   return (
     <article className="file">
       <header className="file-head panel">
         <div className="section-top">
           <span className="identifier">{claim.claim_id}</span>
-          <span className={"status " + claim.status}>{shownStatus}</span>
+          <StatusLabel label={shownStatus} tone={shownTone} dot />
         </div>
         <h2>{claim.summary}</h2>
         <dl className="facts">
@@ -160,9 +188,9 @@ export function ClaimDetail({
         </dl>
       </header>
       {error && (
-        <p role="alert">
+        <InlineNotice>
           Unable to refresh this claim. Showing its last update.
-        </p>
+        </InlineNotice>
       )}
       <DecisionPanel
         claim={claim}

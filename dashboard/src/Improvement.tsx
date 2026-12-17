@@ -6,6 +6,14 @@ import { ConfirmDialog } from "./ConfirmDialog";
 import { Recipes, RoundHistory, VersionChart } from "./ImprovementHistory";
 import { RoundOverview as RoundPanel } from "./RoundOverview";
 import { statusLabel } from "./roundHelpers";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  InlineNotice,
+  LoadingState,
+  PageHeader,
+} from "./ui";
 
 type PendingAction =
   | { kind: "start" }
@@ -17,19 +25,6 @@ type PendingAction =
       decision: "approve" | "reject";
       reason: string;
     };
-
-function ImprovementHeader() {
-  return (
-    <>
-      <h1>Improvement</h1>
-      <p className="page-intro">
-        An improvement round evaluates the current version, lets the improver
-        propose a change, and waits for a senior handler before anything takes
-        effect. Only one round can be open at a time.
-      </p>
-    </>
-  );
-}
 
 function actionCopy(action: PendingAction) {
   if (action.kind === "start")
@@ -124,25 +119,19 @@ function RoundControls({
         </p>
       </div>
       {active ? (
-        <button
-          type="button"
-          className="danger-button"
+        <Button
+          variant="danger"
           disabled={!senior || busy}
           onClick={() => {
             onStop(active);
           }}
         >
           Stop round
-        </button>
+        </Button>
       ) : (
-        <button
-          type="button"
-          className="primary"
-          disabled={!senior || busy}
-          onClick={onStart}
-        >
+        <Button variant="primary" disabled={!senior || busy} onClick={onStart}>
           Start improvement round
-        </button>
+        </Button>
       )}
       {!senior && (
         <p className="permission-note">
@@ -162,22 +151,17 @@ function LoadState({
 }) {
   if (error)
     return (
-      <section className="panel state-panel" role="alert">
-        <h2>Unable to load improvement rounds</h2>
+      <ErrorState
+        title="Unable to load improvement rounds"
+        action={<Button onClick={onRetry}>Retry</Button>}
+      >
         <p>
           Select Retry. If the agent service is stopped, start it with{" "}
           <code>npm run dev</code>.
         </p>
-        <button type="button" onClick={onRetry}>
-          Retry
-        </button>
-      </section>
+      </ErrorState>
     );
-  return (
-    <section className="panel state-panel" aria-live="polite">
-      Loading improvement rounds…
-    </section>
-  );
+  return <LoadingState label="Loading improvement rounds…" />;
 }
 
 export function Improvement() {
@@ -210,8 +194,11 @@ export function Improvement() {
 
   if (!overview) {
     return (
-      <main className="workspace improvement-page">
-        <ImprovementHeader />
+      <main className="workspace improvement-page page-stack">
+        <PageHeader
+          title="Improvement"
+          intro="An improvement round evaluates the current version, lets the improver propose a change, and waits for a senior handler before anything takes effect. Only one round can be open at a time."
+        />
         <LoadState
           error={resource.error}
           onRetry={() => {
@@ -229,26 +216,27 @@ export function Improvement() {
   const copy = pending ? actionCopy(pending) : null;
 
   return (
-    <main className="workspace improvement-page">
-      <ImprovementHeader />
+    <main className="workspace improvement-page page-stack">
+      <PageHeader
+        title="Improvement"
+        intro="An improvement round evaluates the current version, lets the improver propose a change, and waits for a senior handler before anything takes effect. Only one round can be open at a time."
+      />
       {resource.error && (
-        <p className="stale-note" role="alert">
-          Unable to refresh improvement rounds. Showing the last update.{" "}
-          <button
-            type="button"
-            onClick={() => {
-              resource.refresh();
-            }}
-          >
-            Retry
-          </button>
-        </p>
+        <InlineNotice
+          action={
+            <Button
+              onClick={() => {
+                resource.refresh();
+              }}
+            >
+              Retry
+            </Button>
+          }
+        >
+          Unable to refresh improvement rounds. Showing the last update.
+        </InlineNotice>
       )}
-      {actionError && (
-        <p className="action-error" role="alert">
-          {actionError}
-        </p>
-      )}
+      {actionError && <InlineNotice>{actionError}</InlineNotice>}
       <RoundControls
         overview={overview}
         active={active}
@@ -281,8 +269,7 @@ export function Improvement() {
           }}
         />
       ) : (
-        <section className="panel state-panel" aria-label="No rounds">
-          <h2>No improvement rounds yet</h2>
+        <EmptyState title="No improvement rounds yet" ariaLabel="No rounds">
           <p>
             Start an improvement round to check the current version and propose
             a change. The first round runs any missing whole-set baseline
@@ -293,18 +280,17 @@ export function Improvement() {
               Ask a senior handler to start the first round.
             </p>
           )}
-        </section>
+        </EmptyState>
       )}
       <VersionChart versions={overview.versions} />
       {overview.rounds.length > 0 ? (
         <RoundHistory rounds={overview.rounds} />
       ) : (
-        <section className="panel state-panel" aria-label="Round history">
-          <h2>Round history</h2>
+        <EmptyState title="Round history" ariaLabel="Round history">
           <p className="muted">
             Finished and stopped rounds appear here, newest first.
           </p>
-        </section>
+        </EmptyState>
       )}
       <Recipes recipes={overview.recipes} />
       {pending && copy && (

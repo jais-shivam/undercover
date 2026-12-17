@@ -6,6 +6,7 @@ import { readApi } from "./claims";
 import type { Handler } from "./claims";
 import { AuthContext, useAuth } from "./authContext";
 import { setAccessToken } from "./session";
+import { Button, InlineNotice } from "./ui";
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -112,10 +113,10 @@ export function LoginScreen() {
         <h1>Sign in</h1>
         <p className="muted">Use your UnderCover handler account.</p>
         {!configured && (
-          <p role="alert">
+          <InlineNotice>
             Supabase sign-in is not configured. Add the two VITE_SUPABASE
             variables to the root .env file.
-          </p>
+          </InlineNotice>
         )}
         <form
           className="login-form"
@@ -148,14 +149,14 @@ export function LoginScreen() {
               required
             />
           </label>
-          {error && <p role="alert">{error}</p>}
-          <button
-            className="primary"
+          {error && <InlineNotice>{error}</InlineNotice>}
+          <Button
+            variant="primary"
             type="submit"
             disabled={busy || !configured}
           >
             {busy ? "Signing in..." : "Sign in"}
-          </button>
+          </Button>
         </form>
       </section>
     </main>

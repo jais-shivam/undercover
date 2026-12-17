@@ -1,6 +1,7 @@
 import { dateTime, percent, useResource } from "./claims";
 import type { ConfigurationHistory, VersionScores } from "./claims";
 import { ChangesDiff } from "./Diff";
+import { Button, ErrorState, LoadingState, PageHeader } from "./ui";
 
 function ScoreSummary({
   label,
@@ -13,6 +14,9 @@ function ScoreSummary({
     return (
       <p className="muted">
         {label}: no whole-set evaluations from a round yet.
+        {label === "Evaluation"
+          ? " Start an improvement round to evaluate this version."
+          : ""}
       </p>
     );
   return (
@@ -32,35 +36,40 @@ export function Configuration() {
     useResource<ConfigurationHistory>("configurations");
   if (error)
     return (
-      <main className="workspace">
-        <h1>Configuration</h1>
-        <p role="alert">
-          Unable to load the configuration.{" "}
-          <button
-            type="button"
-            onClick={() => {
-              refresh();
-            }}
-          >
-            Retry
-          </button>
-        </p>
+      <main className="workspace page-stack">
+        <PageHeader title="Configuration" />
+        <ErrorState
+          title="Unable to load the configuration."
+          action={
+            <Button
+              onClick={() => {
+                refresh();
+              }}
+            >
+              Retry
+            </Button>
+          }
+        />
       </main>
     );
   if (!value)
     return (
-      <main className="workspace">
-        <h1>Configuration</h1>
-        <p>Loading the configuration…</p>
+      <main className="workspace page-stack">
+        <PageHeader title="Configuration" />
+        <LoadingState label="Loading the configuration…" />
       </main>
     );
   return (
-    <main className="workspace configuration-page">
-      <h1>Configuration</h1>
-      <p className="page-intro">
-        The claim agent's instructions, model and reasoning effort move together
-        as one version. Version {value.current_version} is current.
-      </p>
+    <main className="workspace configuration-page page-stack">
+      <PageHeader
+        title="Configuration"
+        intro={
+          <>
+            The claim agent's instructions, model and reasoning effort move
+            together as one version. Version {value.current_version} is current.
+          </>
+        }
+      />
       <div className="version-list">
         {value.versions.map((version) => (
           <section className="panel version" key={version.version}>

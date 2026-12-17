@@ -15,6 +15,7 @@ import {
   statusLabel,
   verdictLabel,
 } from "./roundHelpers";
+import { Button, StatusLabel } from "./ui";
 
 function StageList({ round }: { readonly round: RoundRecord }) {
   const current = STAGES.findIndex((item) => item.stage === round.stage);
@@ -130,9 +131,7 @@ function RunList({ runs }: { readonly runs: RoundRun[] }) {
                   Version {run.version_id ?? "—"} · {run.model}
                 </span>
               </span>
-              <span className={"run-status " + run.status}>
-                {words(run.status)}
-              </span>
+              <StatusLabel label={words(run.status)} tone={run.status} />
               <span className="run-number">
                 {modelCost(run.total_cost)} model · {modelCost(run.judge_cost)}{" "}
                 judge
@@ -231,26 +230,24 @@ function ProposalCard({
         </p>
       )}
       <div className="action-row">
-        <button
-          type="button"
-          className="primary"
+        <Button
+          variant="primary"
           disabled={!senior || busy}
           onClick={() => {
             onReview("approve", reason);
           }}
         >
           Approve proposal
-        </button>
-        <button
-          type="button"
-          className="danger-button"
+        </Button>
+        <Button
+          variant="danger"
           disabled={!senior || busy}
           onClick={() => {
             onReview("reject", reason);
           }}
         >
           Reject proposal
-        </button>
+        </Button>
       </div>
     </section>
   );
@@ -280,9 +277,7 @@ export function RoundOverview({
               {round.recipe_version}
             </p>
           </div>
-          <span className={"round-status " + round.status}>
-            {statusLabel(round.status)}
-          </span>
+          <StatusLabel label={statusLabel(round.status)} tone={round.status} />
         </div>
         <p className="stage-summary" aria-live="polite">
           {stageSummary(round)}

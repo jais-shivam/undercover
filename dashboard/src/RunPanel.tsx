@@ -1,5 +1,7 @@
 import { duration, money, modelCost, statuses, words } from "./claims";
 import type { ApiError, RunDetail, RunSummary } from "./claims";
+import { claimTone } from "./status";
+import { EmptyState, ErrorState, LoadingState, StatusLabel } from "./ui";
 
 function Summary({ summary }: { readonly summary: RunSummary }) {
   return (
@@ -55,15 +57,18 @@ export function RunPanel({
 }) {
   if (error?.status === 404)
     return (
-      <section className="panel run-panel muted">
-        No dispatch has been started yet.
-      </section>
+      <EmptyState
+        className="run-panel"
+        title="No dispatch has been started yet."
+      >
+        <span>Choose 1 to 25 claim agents above and start a dispatch.</span>
+      </EmptyState>
     );
   if (!run)
-    return (
-      <section className="panel run-panel muted">
-        {error ? "Unable to load the dispatch." : "Loading the dispatch…"}
-      </section>
+    return error ? (
+      <ErrorState className="run-panel" title="Unable to load the dispatch." />
+    ) : (
+      <LoadingState className="run-panel" label="Loading the dispatch…" />
     );
   return (
     <section className="panel run-panel" aria-label="Dispatch run">
@@ -78,7 +83,7 @@ export function RunPanel({
               : ""}
           </p>
         </div>
-        <span className={"run-status " + run.status}>{words(run.status)}</span>
+        <StatusLabel label={words(run.status)} tone={run.status} />
       </div>
       <p className="run-id">{run.run_id}</p>
       {run.summary && <Summary summary={run.summary} />}
@@ -95,9 +100,16 @@ export function RunPanel({
               <span className="identifier">{claim.claim_id}</span>
               <span>{claim.summary}</span>
             </button>
-            <span className={"status " + claim.status}>
-              {displayStatus(run, claim.status)}
-            </span>
+            <StatusLabel
+              label={displayStatus(run, claim.status)}
+              tone={
+                run.kind === "evaluation" &&
+                claim.status === "waiting_for_sign_off"
+                  ? "finished"
+                  : claimTone(claim.status)
+              }
+              dot
+            />
             <span className="run-number">{modelCost(claim.cost)}</span>
             <span className="run-number">{duration(claim.seconds)}</span>
           </div>

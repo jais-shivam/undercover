@@ -58,3 +58,23 @@ test("handler signs a held payout and the agent receives the committed sign-off"
     page.getByRole("heading", { name: "Configuration" }),
   ).toBeVisible();
 });
+
+test("navigation marks the current page", async ({ page }) => {
+  await signIn(page);
+  const pages = [
+    ["Claims", "Claims queue"],
+    ["Scoreboard", "Scoreboard"],
+    ["Improvement", "Improvement"],
+    ["Configuration", "Configuration"],
+    ["Settings", "Settings"],
+  ] as const;
+  for (const [button, heading] of pages) {
+    await page.getByRole("button", { name: button }).click();
+    await expect(page.getByRole("heading", { name: heading })).toBeVisible();
+    await expect(page.getByRole("button", { name: button })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(page.locator('nav [aria-current="page"]')).toHaveCount(1);
+  }
+});

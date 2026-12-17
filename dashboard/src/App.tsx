@@ -9,6 +9,16 @@ import { Improvement } from "./Improvement";
 import { RunPanel } from "./RunPanel";
 import { Scoreboard } from "./Scoreboard";
 import { Settings } from "./Settings";
+import { claimTone } from "./status";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  InlineNotice,
+  LoadingState,
+  PageHeader,
+  StatusLabel,
+} from "./ui";
 import "./style.css";
 
 function Metrics({
@@ -94,17 +104,16 @@ function StartDispatch({
           }}
         />
       </label>
-      <button
-        type="button"
-        className="primary"
+      <Button
+        variant="primary"
         disabled={starting || running || n < 1 || n > 25}
         onClick={() => {
           void start();
         }}
       >
         {label}
-      </button>
-      {error && <p role="alert">{error}</p>}
+      </Button>
+      {error && <InlineNotice>{error}</InlineNotice>}
     </section>
   );
 }
@@ -134,21 +143,27 @@ function Queue({
     setSelected(first?.claim_id);
   }
   return (
-    <main className="workspace">
-      <h1>Claims queue</h1>
+    <main className="workspace page-stack">
+      <PageHeader
+        title="Claims queue"
+        intro="Work the claims queue, follow a dispatch, and review each claim's evidence and decision."
+      />
       <Metrics claims={claims} filter={filter} onChoose={choose} />
       {error && (
-        <p role="alert">
-          Unable to load the queue.{" "}
-          <button
-            type="button"
-            onClick={() => {
-              refresh();
-            }}
-          >
-            Retry
-          </button>
-        </p>
+        <ErrorState
+          inline
+          action={
+            <Button
+              onClick={() => {
+                refresh();
+              }}
+            >
+              Retry
+            </Button>
+          }
+        >
+          Unable to load the queue.
+        </ErrorState>
       )}
       <StartDispatch
         running={run.value?.status === "running"}
@@ -163,18 +178,21 @@ function Queue({
           <div className="queue-title">
             <h2>{filter === "all" ? "All claims" : statuses[filter]}</h2>
             {filter !== "all" && (
-              <button
-                type="button"
+              <Button
                 onClick={() => {
                   choose("all");
                 }}
               >
                 Show all
-              </button>
+              </Button>
             )}
           </div>
-          {!claims && !error && <p>Loading claims…</p>}
-          {claims && !visible.length && <p>No claims in this queue.</p>}
+          {!claims && !error && <LoadingState label="Loading claims…" inline />}
+          {claims && !visible.length && (
+            <EmptyState inline title="No claims in this queue.">
+              <span>Choose another status filter or show all claims.</span>
+            </EmptyState>
+          )}
           <div className="queue-list">
             {visible.map((c) => (
               <button
@@ -191,9 +209,11 @@ function Queue({
                   <span>{money(c.amount_claimed)}</span>
                 </span>
                 <strong>{c.summary}</strong>
-                <span className={"status " + c.status}>
-                  {statuses[c.status]}
-                </span>
+                <StatusLabel
+                  label={statuses[c.status]}
+                  tone={claimTone(c.status)}
+                  dot
+                />
               </button>
             ))}
           </div>

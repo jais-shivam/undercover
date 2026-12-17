@@ -11,6 +11,18 @@ import {
   words,
 } from "./claims";
 import type { RunDetail } from "./claims";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  InlineNotice,
+  LoadingState,
+  NumericCell,
+  NumericHeader,
+  PageHeader,
+  StatusLabel,
+  TableWrap,
+} from "./ui";
 
 function grade(letter?: string | null, value?: number | null) {
   if (!letter) return "Not graded";
@@ -29,7 +41,7 @@ function Measures({ run }: { readonly run: RunDetail }) {
     ["Decision accuracy", percent(run.decision_accuracy ?? 0)],
     ["Accuracy", percent(run.accuracy ?? 0)],
     [
-      "Grade",
+      "Average grade",
       run.grade === null || run.grade === undefined
         ? "Not graded"
         : run.grade.toFixed(2),
@@ -74,10 +86,10 @@ function Evaluation({
             {dateTime(run.started_at)} · {run.n} agents · {run.model}
           </p>
         </div>
-        <span className={"run-status " + run.status}>{words(run.status)}</span>
+        <StatusLabel label={words(run.status)} tone={run.status} />
       </div>
       <Measures run={run} />
-      <div className="score-table-wrap">
+      <TableWrap>
         <table className="score-table">
           <thead>
             <tr>
@@ -88,8 +100,8 @@ function Evaluation({
               <th>Grade</th>
               <th>Grounds</th>
               <th>Section</th>
-              <th>Cost</th>
-              <th>Time</th>
+              <NumericHeader>Cost</NumericHeader>
+              <NumericHeader>Time</NumericHeader>
             </tr>
           </thead>
           <tbody>
@@ -123,14 +135,14 @@ function Evaluation({
                   <td>{grade(claim.letter, claim.grade)}</td>
                   <td>{check(claim.same_grounds)}</td>
                   <td>{check(claim.same_section)}</td>
-                  <td>{modelCost(claim.cost)}</td>
-                  <td>{duration(claim.seconds)}</td>
+                  <NumericCell>{modelCost(claim.cost)}</NumericCell>
+                  <NumericCell>{duration(claim.seconds)}</NumericCell>
                 </tr>
               );
             })}
           </tbody>
         </table>
-      </div>
+      </TableWrap>
     </section>
   );
 }
@@ -171,8 +183,11 @@ export function Scoreboard({
     }
   }
   return (
-    <main className="workspace scoreboard">
-      <h1>Scoreboard</h1>
+    <main className="workspace scoreboard page-stack">
+      <PageHeader
+        title="Scoreboard"
+        intro="Compare agent decisions with handler decisions and review explanation grades."
+      />
       <section
         className="panel start-controls"
         aria-label="Start an evaluation"
@@ -216,24 +231,27 @@ export function Scoreboard({
             <option value="tiny">Tiny · five claims</option>
           </select>
         </label>
-        <button
-          type="button"
-          className="primary"
+        <Button
+          variant="primary"
           disabled={busy || n < 1 || n > 25}
           onClick={() => {
             void start();
           }}
         >
           {busy ? "Starting…" : "Start evaluation"}
-        </button>
-        {error && <p role="alert">{error}</p>}
+        </Button>
+        {error && <InlineNotice>{error}</InlineNotice>}
       </section>
       {evaluations.error && evaluations.error.status !== 404 && (
-        <p role="alert">Unable to load evaluations.</p>
+        <ErrorState inline>Unable to load evaluations.</ErrorState>
       )}
-      {!evaluations.value && !evaluations.error && <p>Loading evaluations…</p>}
+      {!evaluations.value && !evaluations.error && (
+        <LoadingState label="Loading evaluations…" inline />
+      )}
       {evaluations.value?.length === 0 && (
-        <p className="muted">No evaluations have been run yet.</p>
+        <EmptyState inline title="No evaluations have been run yet.">
+          <span>Choose a set and size above and start an evaluation.</span>
+        </EmptyState>
       )}
       <div className="evaluation-list">
         {evaluations.value?.map((run) => (
