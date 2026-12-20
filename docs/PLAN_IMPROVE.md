@@ -99,7 +99,7 @@ Introduce shared page headers, spacing, tables, buttons, status labels, dialogs,
 - [x] Every page follows `docs/BRAND.md` in light and dark mode, navigation shows the current page, and existing workflows retain their behavior.
 - [ ] Screenshots of every page in both themes are reviewed once by a fresh subagent acting as a senior product designer; resulting findings are fixed.
 - [x] `npm run check` exits 0 with `.env` moved aside and provider, auth, and judge variables unset.
-- [ ] After one seed, Supabase sign-in works with the three manually created users and sign-ups disabled.
+- [x] After one seed, Supabase sign-in works with the three manually created users and sign-ups disabled.
 - [ ] Dana runs two live rounds: reject the first proposal with a reason, approve the next proposal, then approve the remaining reviews. Rounds, scores, verdicts, costs, diffs, and Langfuse sessions appear correctly.
 - [ ] The spread and size of version 1's two held-out-run differences are reported beside the noise and tolerance.
 - [ ] A live N=25 dispatch records its current version; Marcus cannot sign off its held payout or change settings; Dana can sign it off and payment completes.
