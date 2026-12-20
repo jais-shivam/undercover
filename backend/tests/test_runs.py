@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 
 from agent import api as agent_api
 from agent import main as agent_main
-from agent.tests.stubs import decision, stub
+from agent.tests.stubs import decision, screen_stub, stub
 from backend import agent_service, records
 from backend import database as db
 from backend.contracts import RunCreate
@@ -86,7 +86,7 @@ def test_dispatch_selection_and_one_active_run():
     assert claims[0] == "CLM-1001"
     assert "CLM-1008" not in claims
     assert "CLM-1003" in claims
-    assert len(claims) == 24
+    assert len(claims) == 25
     assert client.post("/api/runs", json=run_body()).status_code == 409
     assert client.get("/api/runs/current").json()["run_id"] == run["run_id"]
 
@@ -139,7 +139,7 @@ def test_summary_cost_and_time_come_from_records():
         )
     detail = client.post(f"/api/runs/{run_id}/finish").json()
     summary = detail["summary"]
-    assert summary["claims"] == 25
+    assert summary["claims"] == 26
     assert summary["approved"] == 2
     assert summary["declined"] == 1
     assert summary["referred"] == 1
@@ -166,7 +166,12 @@ def test_evaluation_copies_are_isolated_and_checkpoints_are_cleared(monkeypatch)
     assert "handler_id" not in copy
 
     monkeypatch.setattr(agent_api, "backend", lambda: client)
-    held = agent_main.run(copy_id, "eval-thread", stub(decision(1200)))
+    held = agent_main.run(
+        copy_id,
+        "eval-thread",
+        stub(decision(1200)),
+        context=agent_main.RunContext(checker=screen_stub()),
+    )
     assert held["status"] == "waiting_for_sign_off"
     assert client.post(f"/api/claims/{copy_id}/sign-off").status_code == 409
     detail = client.post(f"/api/runs/{run_id}/finish").json()

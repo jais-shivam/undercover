@@ -122,6 +122,10 @@ def test_settings_are_senior_only_and_keep_an_audit_trail():
     assert decided["status"] == "in_progress"
     assert decided["decision"]["payout_approval_limit"] == 1500
     assert client.put("/api/settings", json=settings_body(500)).status_code == 200
+    over_limit = client.post("/api/claims/CLM-1001/pay", json={"amount": 1200})
+    assert over_limit.status_code == 403
+    assert "$500.00" in over_limit.json()["detail"]
+    assert client.put("/api/settings", json=settings_body(1500)).status_code == 200
     assert (
         client.post("/api/claims/CLM-1001/pay", json={"amount": 1200}).status_code
         == 200
@@ -139,4 +143,4 @@ def test_settings_are_senior_only_and_keep_an_audit_trail():
     refused = client.put("/api/settings", json=settings_body(2000))
     assert refused.status_code == 403
     with db.transaction() as conn:
-        assert records.reference(conn, "company")["payout_approval_limit"] == 500
+        assert records.reference(conn, "company")["payout_approval_limit"] == 1500

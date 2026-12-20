@@ -214,7 +214,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("signs off, displays in-progress work, then receives the payment", async () => {
+it("signs off and immediately shows the paid claim", async () => {
   let claim = structuredClone(base);
   const handler = {
     handler_id: "HND-01",
@@ -234,7 +234,16 @@ it("signs off, displays in-progress work, then receives the payment", async () =
       if (path === "/api/dispatch") return Promise.resolve(json({}, 404));
       if (path === "/api/claims") return Promise.resolve(json([claim]));
       if (path.endsWith("/sign-off")) {
-        claim = { ...claim, status: "in_progress", sign_off: signOff };
+        claim = {
+          ...claim,
+          status: "decided",
+          sign_off: signOff,
+          payment: {
+            amount: 1300,
+            paid_at: "2026-07-01T00:01:07Z",
+            sign_off: signOff,
+          },
+        };
         return Promise.resolve(json(claim));
       }
       return Promise.resolve(json(claim));
@@ -246,20 +255,10 @@ it("signs off, displays in-progress work, then receives the payment", async () =
   expect(file.getByText("Carrier report")).toBeDefined();
   expect(file.getByText("Waiting for handler sign-off.")).toBeDefined();
   fireEvent.click(file.getByRole("button", { name: "Sign off payout" }));
-  await file.findByText("In progress");
-  expect(file.queryByRole("button", { name: "Sign off payout" })).toBeNull();
-  claim = {
-    ...claim,
-    status: "decided",
-    payment: {
-      amount: 1300,
-      paid_at: "2026-07-01T00:01:07Z",
-      sign_off: signOff,
-    },
-  };
-  await file.findByRole("heading", { name: "Paid" }, { timeout: 3000 });
+  await file.findByRole("heading", { name: "Paid" });
   expect(file.getByText("$1,300.00")).toBeDefined();
   expect(file.getByText("Signed off by Dana Whitfield")).toBeDefined();
+  expect(file.queryByRole("button", { name: "Sign off payout" })).toBeNull();
 });
 
 it("opens a status filter and the configuration history", async () => {

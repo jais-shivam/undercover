@@ -1,13 +1,15 @@
 """Improvement rounds, their state and the keep-or-roll-back rule."""
 
+from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection
 
 from backend import configuration, records, runs
 from backend import database as db
+from backend.auth import agent_or_handler, require_agent
 from backend.contracts import (
     MAX_MODEL_CALLS,
     ImproverCallWrite,
@@ -966,7 +968,7 @@ def stop_round(conn: Connection, round_id: str, body: RoundStopWrite) -> dict:
 
 
 @router.get("/rounds", operation_id="list_rounds")
-def list_rounds() -> dict:
+def list_rounds(_: Annotated[dict | None, Depends(agent_or_handler)]) -> dict:
     """List improvement rounds, recipes and configuration versions."""
     with db.transaction() as conn:
         rounds = [
@@ -987,21 +989,27 @@ def list_rounds() -> dict:
 
 
 @router.get("/rounds/{round_id}", operation_id="get_round")
-def read_round(round_id: str) -> dict:
+def read_round(
+    round_id: str, _: Annotated[dict | None, Depends(agent_or_handler)]
+) -> dict:
     """Read one improvement round with its proposals, reviews and runs."""
     with db.transaction() as conn:
         return round_detail(conn, round_id)
 
 
 @router.get("/rounds/{round_id}/view", operation_id="get_round_view")
-def read_view(round_id: str) -> dict:
+def read_view(
+    round_id: str, _: Annotated[dict | None, Depends(agent_or_handler)]
+) -> dict:
     """Build the improver's view without held-out claims or handler notes."""
     with db.transaction() as conn:
         return round_view(conn, round_id)
 
 
 @router.get("/rounds/{round_id}/budget", operation_id="get_round_budget")
-def read_budget(round_id: str) -> dict:
+def read_budget(
+    round_id: str, _: Annotated[dict | None, Depends(agent_or_handler)]
+) -> dict:
     """Read a round's spending, remaining limit and stop state."""
     with db.transaction() as conn:
         row = round_row(conn, round_id)
@@ -1018,14 +1026,14 @@ def read_budget(round_id: str) -> dict:
 
 
 @router.post("/rounds/records", operation_id="create_round_record")
-def start_record() -> dict:
+def start_record(_: Annotated[None, Depends(require_agent)]) -> dict:
     """Create a new round record with the current settings and recipe snapshot."""
     with db.transaction(write=True) as conn:
         return create_round(conn)
 
 
 @router.post("/rounds/stop-active", operation_id="stop_active_rounds")
-def stop_active() -> dict:
+def stop_active(_: Annotated[None, Depends(require_agent)]) -> dict:
     """Stop rounds that were still working when the agent service restarted."""
     with db.transaction(write=True) as conn:
         now = records.now()
@@ -1045,28 +1053,44 @@ def stop_active() -> dict:
 
 
 @router.post("/rounds/{round_id}/stage", operation_id="update_round_stage")
-def stage(round_id: str, body: RoundStageWrite) -> dict:
+def stage(
+    round_id: str,
+    body: RoundStageWrite,
+    _: Annotated[None, Depends(require_agent)],
+) -> dict:
     """Update a round's status and visible stage."""
     with db.transaction(write=True) as conn:
         return update_stage(conn, round_id, body)
 
 
 @router.post("/rounds/{round_id}/proposals", operation_id="record_round_proposal")
-def proposal(round_id: str, body: RoundProposalWrite) -> dict:
+def proposal(
+    round_id: str,
+    body: RoundProposalWrite,
+    _: Annotated[None, Depends(require_agent)],
+) -> dict:
     """Record a proposal and put its round into review."""
     with db.transaction(write=True) as conn:
         return create_proposal(conn, round_id, body)
 
 
 @router.post("/rounds/{round_id}/reviews", operation_id="record_round_review")
-def review(round_id: str, body: RoundReviewWrite) -> dict:
+def review(
+    round_id: str,
+    body: RoundReviewWrite,
+    _: Annotated[None, Depends(require_agent)],
+) -> dict:
     """Record a handler's approval or rejection before the improver resumes."""
     with db.transaction(write=True) as conn:
         return record_review(conn, round_id, body)
 
 
 @router.post("/rounds/{round_id}/calls", operation_id="record_improver_call")
-def call(round_id: str, body: ImproverCallWrite) -> dict:
+def call(
+    round_id: str,
+    body: ImproverCallWrite,
+    _: Annotated[None, Depends(require_agent)],
+) -> dict:
     """Record one improver model call and its cost."""
     with db.transaction(write=True) as conn:
         return record_improver_call(conn, round_id, body)
@@ -1076,7 +1100,11 @@ def call(round_id: str, body: ImproverCallWrite) -> dict:
     "/rounds/{round_id}/evaluations",
     operation_id="create_round_evaluation",
 )
-def evaluation(round_id: str, body: RoundEvaluationStart) -> dict:
+def evaluation(
+    round_id: str,
+    body: RoundEvaluationStart,
+    _: Annotated[None, Depends(require_agent)],
+) -> dict:
     """Create a budget-checked evaluation as part of a round."""
     with db.transaction(write=True) as conn:
         return create_evaluation(conn, round_id, body)
@@ -1086,7 +1114,11 @@ def evaluation(round_id: str, body: RoundEvaluationStart) -> dict:
     "/rounds/{round_id}/versions",
     operation_id="create_round_version",
 )
-def version(round_id: str, body: RoundCandidateWrite) -> dict:
+def version(
+    round_id: str,
+    body: RoundCandidateWrite,
+    _: Annotated[None, Depends(require_agent)],
+) -> dict:
     """Create the candidate configuration version after a handler approves it."""
     with db.transaction(write=True) as conn:
         return create_candidate_version(conn, round_id, body)
@@ -1096,28 +1128,40 @@ def version(round_id: str, body: RoundCandidateWrite) -> dict:
     "/rounds/{round_id}/recipes",
     operation_id="create_round_recipe",
 )
-def recipe(round_id: str, body: RoundRecipeWrite) -> dict:
+def recipe(
+    round_id: str,
+    body: RoundRecipeWrite,
+    _: Annotated[None, Depends(require_agent)],
+) -> dict:
     """Create the next recipe version after a handler approves it."""
     with db.transaction(write=True) as conn:
         return create_recipe_version(conn, round_id, body)
 
 
 @router.post("/rounds/{round_id}/verdict", operation_id="apply_round_verdict")
-def verdict(round_id: str) -> dict:
+def verdict(round_id: str, _: Annotated[None, Depends(require_agent)]) -> dict:
     """Apply the held-out rule, keeping or rolling back the candidate version."""
     with db.transaction(write=True) as conn:
         return apply_verdict(conn, round_id)
 
 
 @router.post("/rounds/{round_id}/finish", operation_id="finish_round")
-def finish(round_id: str, body: RoundFinishWrite) -> dict:
+def finish(
+    round_id: str,
+    body: RoundFinishWrite,
+    _: Annotated[None, Depends(require_agent)],
+) -> dict:
     """Mark an open round finished."""
     with db.transaction(write=True) as conn:
         return finish_round(conn, round_id, body)
 
 
 @router.post("/rounds/{round_id}/stop-record", operation_id="stop_round_record")
-def stop(round_id: str, body: RoundStopWrite) -> dict:
+def stop(
+    round_id: str,
+    body: RoundStopWrite,
+    _: Annotated[None, Depends(require_agent)],
+) -> dict:
     """Stop a round, keep its current version unchanged and refuse further writes."""
     with db.transaction(write=True) as conn:
         return stop_round(conn, round_id, body)

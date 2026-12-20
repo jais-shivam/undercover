@@ -7,7 +7,7 @@ from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 
-from agent import api
+from agent import api, screening
 from agent.graph import ClaimState, build_graph
 from agent.model import resolve
 from agent.tracing import claim_trace
@@ -20,6 +20,7 @@ class RunContext:
     round_id: str | None = None
     model_name: str | None = None
     version: int | None = None
+    checker: screening.StructuredChecker | None = None
 
 
 def run(
@@ -57,7 +58,9 @@ def continue_claim(
                 context.round_id if context else None,
             ) as config,
         ):
-            graph = build_graph(llm, checkpointer)
+            graph = build_graph(
+                llm, checkpointer, checker=context.checker if context else None
+            )
             snapshot = graph.get_state(config)
             if snapshot.interrupts and claim["sign_off"]:
                 graph.invoke(

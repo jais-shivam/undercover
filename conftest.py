@@ -10,7 +10,6 @@ def isolated_storage(tmp_path, monkeypatch):
     for name in ("DATABASE_URL", "OPENROUTER_API_KEY", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGSMITH_TRACING"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("UNDERCOVER_SQLITE", str(tmp_path / "claims.sqlite3"))
-    monkeypatch.setattr("backend.main.notify", lambda claim_id: None)
     seed()
     yield
     database.engine().dispose()

@@ -1,14 +1,16 @@
 """Create, read and finish dispatches and evaluations."""
 
 from datetime import datetime
+from typing import Annotated
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection
 
 from backend import database as db
 from backend import records
+from backend.auth import current_handler, require_agent
 from backend.configuration import current_version, version_row
 from backend.contracts import RunCreate
 from backend.judge import grade_evaluation
@@ -347,14 +349,14 @@ def finish_run(conn: Connection, run_id: str) -> dict:
 
 
 @router.post("/runs", operation_id="create_run")
-def create(body: RunCreate) -> dict:
+def create(body: RunCreate, _: Annotated[None, Depends(require_agent)]) -> dict:
     """Create one dispatch or evaluation and return its ordered claim IDs."""
     with db.transaction(write=True) as conn:
         return create_run(conn, body)
 
 
 @router.get("/runs/current", operation_id="get_current_run")
-def current() -> dict:
+def current(_: Annotated[dict, Depends(current_handler)]) -> dict:
     """Read the active run, or the most recent run when none is active."""
     with db.transaction() as conn:
         running = conn.execute(
@@ -375,7 +377,7 @@ def current() -> dict:
 
 
 @router.post("/runs/stop-active", operation_id="stop_active_runs")
-def stop_active() -> dict:
+def stop_active(_: Annotated[None, Depends(require_agent)]) -> dict:
     """Mark every run still marked running as stopped."""
     with db.transaction(write=True) as conn:
         result = conn.execute(
@@ -387,7 +389,7 @@ def stop_active() -> dict:
 
 
 @router.get("/dispatch", operation_id="get_dispatch")
-def dispatch() -> dict:
+def dispatch(_: Annotated[dict, Depends(current_handler)]) -> dict:
     """Read the most recent dispatch and its claims."""
     with db.transaction() as conn:
         run_id = conn.execute(
@@ -402,7 +404,7 @@ def dispatch() -> dict:
 
 
 @router.get("/evaluations", operation_id="list_evaluations")
-def evaluations() -> list[dict]:
+def evaluations(_: Annotated[dict, Depends(current_handler)]) -> list[dict]:
     """List evaluations newest first with their claim comparisons and scores."""
     with db.transaction() as conn:
         run_ids = list(
@@ -416,14 +418,14 @@ def evaluations() -> list[dict]:
 
 
 @router.get("/runs/{run_id}", operation_id="get_run")
-def read(run_id: str) -> dict:
+def read(run_id: str, _: Annotated[dict, Depends(current_handler)]) -> dict:
     """Read one dispatch or evaluation with its claims, totals and summary."""
     with db.transaction() as conn:
         return run_detail(conn, run_id)
 
 
 @router.post("/runs/{run_id}/finish", operation_id="finish_run")
-def finish(run_id: str) -> dict:
+def finish(run_id: str, _: Annotated[None, Depends(require_agent)]) -> dict:
     """Store the record-built summary and finish a run."""
     grade_evaluation(run_id)
     with db.transaction(write=True) as conn:
@@ -441,7 +443,7 @@ def finish(run_id: str) -> dict:
 
 
 @router.post("/runs/{run_id}/stop", operation_id="stop_run")
-def stop(run_id: str) -> dict:
+def stop(run_id: str, _: Annotated[None, Depends(require_agent)]) -> dict:
     """Stop one run without grading its remaining work."""
     with db.transaction(write=True) as conn:
         run_row(conn, run_id, lock=True)

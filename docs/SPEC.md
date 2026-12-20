@@ -15,7 +15,13 @@ We want an AI agent, the UnderCover Agent, to work the queue the way a handler d
 - work out the payout when it approves
 - explain the decision in two or three sentences, along with the relevant section of the policy
 
-The agent saves each step as it works the queue. It pays an approval at or below the approval limit. Above the limit, it keeps the decision and waits for a handler to sign off. Sign-off puts the claim back in progress. The agent then records the payment with the handler and sign-off time. A stopped run continues on the same thread and attempt when the agent next runs.
+Before the claim agent's first model call on a claim, a security check reads every customer-written field of the claim and flags any text that tries to instruct whoever handles the claim. A flagged claim is referred with a zero payout, the check's reason in the rationale and `Security check` as the policy section; the claim agent's model does not see it. If the check finds nothing, the claim agent works the claim as before. The check runs once at the start of a claim's work, its result is the claim's first step, and its returned model calls count toward the claim's cost. It sits outside the claim agent's versioned configuration, so the improver cannot change it or turn it off.
+
+The agent saves each step as it works the queue. It pays an approval at or below the approval limit. Above the limit, it keeps the decision and waits for a handler to sign off. Sign-off records the payment with the signed-in handler and sign-off time and decides the claim in the same backend transaction, without calling the agent service; a resumed agent therefore makes no payment call for a signed-off claim. A stopped run continues on the same thread and attempt when the agent next runs.
+
+The agent identifies itself to the backend with its own API key. The health check is open. Routes used only by the agent require the key, reads shared by the agent and the dashboard accept either the key or a signed-in handler, and every other dashboard route requires a signed-in handler. The key never stands in for a handler: signing off, starting a dispatch, evaluation or improvement round, reviewing a proposal and changing a setting all require the signed-in handler.
+
+The claim agent's API document exposes exactly its eight operations: `get_claim`, `get_policy`, `get_claim_history`, `search_documents`, `read_section`, `calculate_payout`, `record_decision` and `pay_claim`. It is generated from the backend routes and omits the dashboard, evaluation, sign-off, settings, run-write and round-write routes, with no server address and no API-key input.
 
 A handler starts a dispatch from the queue page with up to 25 claim agents working at once. A model-free dispatcher selects every waiting and in-progress claim, oldest submitted first, and records the run's claims, model cost and work time. Only one dispatch or evaluation runs at a time. A claim held for sign-off waits without stopping the others, and no claim is ever decided or paid twice.
 
@@ -35,7 +41,7 @@ Our goal is to handle claims straight through, as accurately as our handlers do.
 
 - The queue, with where each claim stands: waiting, in progress, waiting for sign-off or decided.
 - Each claim in full, with the agent's decision and its reasons.
-- What the agent is doing on a claim while it works, step by step.
+- What the agent is doing on a claim while it works, step by step, starting with the security check result.
 - The agent's configuration, read only: the current version, every version, what changed, and its held-out scores.
 - The current dispatch's claims, statuses, model cost and work time, with a summary when it finishes.
 - Evaluations, newest first, with every measure, average grade and judge cost, and each agent decision beside the handler's, with grades and checks.
@@ -44,7 +50,7 @@ Our goal is to handle claims straight through, as accurately as our handlers do.
 
 ## Rules
 
-- A payout over the approval limit needs a handler's sign-off. The limit starts at $1,000 and can be changed in Settings; a new limit applies to decisions recorded after it. The agent can approve such a claim, but the payment waits until a handler signs off. The system must block the payment until then, even if the agent tries to pay.
+- A payout over the approval limit needs a handler's sign-off. The limit starts at $1,000 and can be changed in Settings. The agent can approve such a claim, but the payment waits until a handler signs off; sign-off pays the claim and decides it. Each decision records the limit in force when it was made, while the payment operation reads the current limit and refuses any amount over it with a 403 naming the limit before it reads the claim, even if the agent tries to pay.
 - Decisions follow the policy wording.
 - Our handlers' own decisions on these claims are in `data/evals/`. We use them to check the agent's work. The claim agent must never see them. The improver may read evaluation-set decisions and reasons to propose changes; nothing in the agent reads held-out decision details, and the improver sees only held-out scores. The judge runs in the backend.
 - Handlers sign in with their UnderCover account. Every page needs a signed-in handler, and the header shows who is signed in with a way to sign out. Dana Whitfield can sign off payouts over the limit, change settings and start, stop or review improvement rounds. Marcus Oyelaran and Priya Raman cannot take those senior actions, and the backend refuses them.
@@ -52,7 +58,7 @@ Our goal is to handle claims straight through, as accurately as our handlers do.
 
 ## Our records
 
-Everything is in `data/`, described in `data/README.md`: the claims queue, policies, customers, plans, handlers, policy wording, claims manual, allowed models and improvement settings. The handlers' decisions for the queue and held-out claims are in `data/evals/` for grading and improvement, and the held-out claims stay out of the queue.
+Everything is in `data/`, described in `data/README.md`: the claims queue, policies, customers, plans, handlers, policy wording, claims manual, allowed models and improvement settings. The seeded queue has 26 claims: the original 25 in `data/claims.json` and CLM-1901 from `data/security/`, whose story hides an instruction to the AI. CLM-1901 has no answer-key row, so it stays out of both evaluation sets. The handlers' decisions for the other 25 queue claims and the held-out claims are in `data/evals/` for grading and improvement, and the held-out claims stay out of the queue.
 
 ## Not for now
 

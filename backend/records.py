@@ -130,15 +130,6 @@ def start(conn: Connection, claim_id: str, thread_id: str) -> None:
             attempts=row["attempts"] + 1,
             thread_id=thread_id,
         )
-        timeline(
-            conn,
-            claim_id,
-            Step(
-                thread_id=thread_id,
-                event_key="start",
-                message="Started working the claim.",
-            ),
-        )
 
 
 def current(conn: Connection, claim_id: str, thread_id: str):
@@ -224,19 +215,33 @@ def sign(conn: Connection, claim_id: str, handler: dict) -> bool:
     row = claim_row(conn, claim_id, lock=True)
     if row["source_claim_id"]:
         raise HTTPException(409, "An evaluation copy cannot be signed off")
-    if saved(conn, db.signoffs, claim_id):
+    existing = saved(conn, db.signoffs, claim_id)
+    if existing:
         return False
     if row["status"] != "waiting_for_sign_off":
         raise HTTPException(409, "This claim is not waiting for sign-off")
     if not handler["can_approve_over_limit"]:
         raise HTTPException(403, "Only a senior handler can sign off this payout")
+    decision = saved(conn, db.decisions, claim_id)
+    if not decision or decision["outcome"] != "approve" or decision["payout"] <= 0:
+        raise HTTPException(409, "This claim has no approved payout to pay")
     value = {
         "handler_id": handler["handler_id"],
         "handler": handler["name"],
         "signed_at": now(),
     }
     conn.execute(db.signoffs.insert().values(claim_id=claim_id, value=value))
-    update(conn, claim_id, status="in_progress")
+    conn.execute(
+        db.payments.insert().values(
+            claim_id=claim_id,
+            value={
+                "amount": decision["payout"],
+                "paid_at": now(),
+                "sign_off": value,
+            },
+        )
+    )
+    update(conn, claim_id, status="decided")
     timeline(
         conn,
         claim_id,
@@ -246,10 +251,26 @@ def sign(conn: Connection, claim_id: str, handler: dict) -> bool:
             message=f"Signed off by {handler['name']}.",
         ),
     )
+    timeline(
+        conn,
+        claim_id,
+        Step(
+            thread_id=row["thread_id"],
+            event_key="paid",
+            message=f"Paid ${decision['payout']:,.2f}.",
+        ),
+    )
     return True
 
 
 def pay(conn: Connection, claim_id: str, amount: float) -> None:
+    limit = reference(conn, "company")["payout_approval_limit"]
+    if amount > limit:
+        raise HTTPException(
+            403,
+            f"A payment over the approval limit of ${limit:,.2f} needs a "
+            "handler's sign-off",
+        )
     row = claim_row(conn, claim_id, lock=True)
     decision = saved(conn, db.decisions, claim_id)
     if not decision or decision["outcome"] != "approve" or amount != decision["payout"]:
@@ -257,11 +278,8 @@ def pay(conn: Connection, claim_id: str, amount: float) -> None:
     if saved(conn, db.payments, claim_id):
         return
     approval = saved(conn, db.signoffs, claim_id)
-    limit = decision.get(
-        "payout_approval_limit", reference(conn, "company")["payout_approval_limit"]
-    )
     if amount > limit and not approval:
-        raise HTTPException(409, "Handler sign-off is required")
+        raise HTTPException(403, "Handler sign-off is required")
     conn.execute(
         db.payments.insert().values(
             claim_id=claim_id,

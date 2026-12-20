@@ -1,16 +1,18 @@
 import { expect, test } from "@playwright/test";
-import { signIn } from "./auth";
+import { agentHeaders, signIn } from "./auth";
 
-test("handler signs a held payout and the agent receives the committed sign-off", async ({
+test("handler signs a held payout and it is paid immediately", async ({
   page,
   request,
 }) => {
   const path = "/api/claims/CLM-1003";
   const attempt = await request.post(path + "/attempt", {
+    headers: agentHeaders(),
     data: { thread_id: "e2e-sign-off" },
   });
   expect(attempt.ok()).toBeTruthy();
   const decision = await request.post(path + "/decision", {
+    headers: agentHeaders(),
     data: {
       thread_id: "e2e-sign-off",
       decision: {
@@ -32,27 +34,38 @@ test("handler signs a held payout and the agent receives the committed sign-off"
     page.getByText("Signed off by Dana Whitfield", { exact: true }),
   ).toBeVisible();
   await expect(
-    page.locator("article").getByText("In progress", { exact: true }),
+    page.locator("article").getByRole("heading", { name: "Paid" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Payment recorded", { exact: false }),
   ).toBeVisible();
   await expect
-    .poll(
-      async () =>
-        (
-          await request.get("http://127.0.0.1:8003/notifications")
-        ).json() as Promise<unknown>,
-    )
-    .toEqual([
-      {
-        claim_id: "CLM-1003",
-        status: "in_progress",
-        sign_off: {
-          handler: "Dana Whitfield",
-          handler_id: "HND-01",
-          signed_at: expect.any(String) as unknown,
+    .poll(async () => {
+      const response = await request.get(
+        "http://127.0.0.1:8010/api/claims/CLM-1003",
+        {
+          headers: agentHeaders(),
         },
-        payment: null,
-      },
-    ]);
+      );
+      const claim = (await response.json()) as {
+        status: string;
+        payment: { amount: number; sign_off: { handler_id: string } } | null;
+      };
+      return {
+        status: claim.status,
+        amount: claim.payment?.amount,
+        handler: claim.payment?.sign_off.handler_id,
+      };
+    })
+    .toEqual({ status: "decided", amount: 1500, handler: "HND-01" });
+  await expect
+    .poll(async () => {
+      const notifications = (await (
+        await request.get("http://127.0.0.1:8003/notifications")
+      ).json()) as unknown[];
+      return notifications.length;
+    })
+    .toBe(0);
   await page.getByRole("button", { name: "Configuration" }).click();
   await expect(
     page.getByRole("heading", { name: "Configuration" }),

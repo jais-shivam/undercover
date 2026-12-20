@@ -1,43 +1,35 @@
-import asyncio
-from threading import Event
+from fastapi.testclient import TestClient
 
-import httpx
-from fastapi import BackgroundTasks
+from backend.main import app
 
-from backend import main
-from backend.contracts import Attempt, Decision, DecisionWrite
-from backend.notify import notify
+client = TestClient(app)
 
 
-def test_notification_only_after_commit(monkeypatch):
+def test_sign_off_pays_without_the_agent_service():
     claim_id = "CLM-1001"
-    main.start(claim_id, Attempt(thread_id="one"))
-    decision = Decision(
-        outcome="approve", payout=1200, rationale="Documented.", policy_section="10"
+    assert (
+        client.post(
+            f"/api/claims/{claim_id}/attempt", json={"thread_id": "one"}
+        ).status_code
+        == 200
     )
-    main.decide(claim_id, DecisionWrite(thread_id="one", decision=decision))
-    tasks = BackgroundTasks()
-    called = Event()
-
-    def unreachable(*args, **kwargs):
-        assert main.claim(claim_id)["sign_off"]["handler_id"] == "HND-01"
-        called.set()
-        raise httpx.ConnectError("offline")
-
-    monkeypatch.setattr(httpx, "post", unreachable)
-    monkeypatch.setattr(main, "notify", notify)
-    result = main.sign_off(
-        claim_id,
-        tasks,
-        {
-            "handler_id": "HND-01",
-            "name": "Dana Whitfield",
-            "can_approve_over_limit": True,
+    decision = client.post(
+        f"/api/claims/{claim_id}/decision",
+        json={
+            "thread_id": "one",
+            "decision": {
+                "outcome": "approve",
+                "payout": 1200,
+                "rationale": "Documented.",
+                "policy_section": "Section 10",
+            },
         },
     )
-    assert result["status"] == "in_progress"
-    assert not called.is_set()
-    assert len(tasks.tasks) == 1
-    asyncio.run(tasks())
-    assert called.is_set()
-    assert main.claim(claim_id)["payment"] is None
+    assert decision.status_code == 200
+    result = client.post(f"/api/claims/{claim_id}/sign-off")
+    assert result.status_code == 200
+    paid = result.json()
+    assert paid["status"] == "decided"
+    assert paid["payment"]["amount"] == 1200
+    assert paid["payment"]["sign_off"]["handler_id"] == "HND-01"
+    assert client.get(f"/api/claims/{claim_id}").json()["payment"] == paid["payment"]

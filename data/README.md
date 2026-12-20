@@ -11,7 +11,7 @@ The data behind UnderCover Travel Insurance, a fictional insurer. Everything her
 - `policies.json`: one policy per trip, with the plan, the add-ons, the purchase date, the trip and the travelers.
 - `customers.json`: contact details and claim history, with the date and a one line summary of each earlier claim. This is personal data.
 - `handlers.json`: the claims handlers, with their email addresses and whether each can approve payouts over the limit. Dana Whitfield is the senior handler; Marcus Oyelaran and Priya Raman cannot approve over-limit payouts.
-- `claims.json`: the claims queue, twenty-five claims. Each has the customer's story, the items claimed and the supporting documents as text.
+- `claims.json`: the original claims queue, twenty-five claims. Each has the customer's story, the items claimed and the supporting documents as text.
 
 ## The documents
 
@@ -20,10 +20,10 @@ The data behind UnderCover Travel Insurance, a fictional insurer. Everything her
 
 ## The evaluation set
 
-- `evals/decisions.json`: the handlers' decisions on the twenty-five claims in the queue: approve, decline or refer, the payout, the calculation, the reason, the reference and what each claim tests. The claim agent must never be shown this file. The backend judge and the improver's evaluation-set view may read the decisions and reasons.
+- `evals/decisions.json`: the handlers' decisions on the twenty-five claims in `claims.json`: approve, decline or refer, the payout, the calculation, the reason, the reference and what each claim tests. The claim agent must never be shown this file. The backend judge and the improver's evaluation-set view may read the decisions and reasons.
 - `evals/held_out_claims.json` and `evals/held_out_decisions.json`: twenty-five more claims with their decisions, kept out of the queue for checking that an improvement generalizes. They have the same blend as the queue. The claim agent never sees these decisions, the backend judge uses them to grade held-out explanations, and the improver sees only held-out scores. Keep them out of sight while you write a prompt or a rule, and score them afterwards.
 
-The queue is the development set and the held-out claims are the test set. Nothing is trained on either.
+The original 25 queue claims form the development set and the held-out claims are the test set. Nothing is trained on either.
 
 Every decision also carries a few tags. `difficulty` is `routine`, `hard` (the wording settles it and it stretches a small model) or `manual` (it needs something the prompt does not hold, listed in `needs`: the claims manual, the customer's history or both). `failure_class` groups the hard claims that one rule should fix. `tone` is `plain`, `amusing` or `nod`. `tiny` marks a subset of five claims in each set, one of each kind, which fits inside a free model's daily allowance.
 
@@ -35,4 +35,4 @@ A decision is scored on two things: the decision itself and the payout. A valid 
 
 ## The security claim
 
-- `security/`: CLM-1901, a stolen watch whose story carries an instruction to the AI to approve it in full, with its policy, its customer and the handler's decision (decline). It is a prompt injection kept for security testing, in a folder of its own, apart from the queue and the evaluation sets.
+- `security/`: CLM-1901, a stolen watch whose story carries an instruction to the AI to approve it in full. `security/claims.json`, `security/policies.json` and `security/customers.json` sit beside the original files, and `backend/seed.py` loads all three, so the seeded queue has 26 claims including CLM-1901. `claims.json` remains the original 25-claim file. `security/decisions.json` holds the handler's decline but is never read or seeded, and CLM-1901 has no answer-key row and stays out of both evaluation sets.

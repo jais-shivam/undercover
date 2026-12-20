@@ -5,8 +5,18 @@ from fastapi.testclient import TestClient
 
 from backend import auth
 from backend.main import app
+from backend.seed import seed
 
 client = TestClient(app)
+AGENT_HEADERS = {"X-API-Key": "test-agent-key"}
+
+
+def sign_in_dana(monkeypatch):
+    monkeypatch.setattr(
+        auth,
+        "authenticate",
+        lambda token: "dana.whitfield@undercover.example",
+    )
 
 
 def test_missing_token_is_refused():
@@ -41,7 +51,12 @@ def test_unknown_account_is_refused(monkeypatch):
 
 def test_senior_only_sign_off(monkeypatch):
     app.dependency_overrides.clear()
-    client.post("/api/claims/CLM-1001/attempt", json={"thread_id": "auth"})
+    seed()
+    client.post(
+        "/api/claims/CLM-1001/attempt",
+        json={"thread_id": "auth"},
+        headers=AGENT_HEADERS,
+    )
     client.post(
         "/api/claims/CLM-1001/decision",
         json={
@@ -53,6 +68,7 @@ def test_senior_only_sign_off(monkeypatch):
                 "policy_section": "Section 10",
             },
         },
+        headers=AGENT_HEADERS,
     )
     monkeypatch.setattr(
         auth, "authenticate", lambda token: "marcus.oyelaran@undercover.example"
@@ -62,6 +78,142 @@ def test_senior_only_sign_off(monkeypatch):
     )
     assert refused.status_code == 403
     assert "senior handler" in refused.json()["detail"]
+
+
+def test_agent_route_requires_key():
+    app.dependency_overrides.clear()
+    seed()
+    path = "/api/claims/CLM-1001/attempt"
+    body = {"thread_id": "auth"}
+    assert client.post(path, json=body).status_code == 401
+    assert (
+        client.post(path, json=body, headers={"X-API-Key": "wrong"}).status_code == 401
+    )
+    assert client.post(path, json=body, headers=AGENT_HEADERS).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/claims/CLM-1001",
+        "/api/configuration",
+        "/api/configurations/1",
+        "/api/rounds",
+        "/api/agent/openapi.json",
+    ],
+)
+def test_shared_read_accepts_key_or_handler(monkeypatch, path):
+    app.dependency_overrides.clear()
+    seed()
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=AGENT_HEADERS).status_code == 200
+    sign_in_dana(monkeypatch)
+    assert (
+        client.get(path, headers={"Authorization": "Bearer token"}).status_code == 200
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/me",
+        "/api/claims",
+        "/api/handlers",
+        "/api/instructions",
+        "/api/configurations",
+        "/api/settings",
+        "/api/dispatch",
+        "/api/evaluations",
+        "/api/runs/current",
+        "/api/runs/absent",
+    ],
+)
+def test_handler_reads_refuse_agent_key_only(path):
+    app.dependency_overrides.clear()
+    assert client.get(path, headers=AGENT_HEADERS).status_code == 401
+
+
+def test_handler_actions_refuse_agent_key_only():
+    app.dependency_overrides.clear()
+    settings = {
+        "payout_approval_limit": 1000,
+        "objectives": {"accuracy": 0.6, "grade": 1.0},
+        "noise": {
+            "accuracy": 0.1,
+            "grade": 0.15,
+            "model_cost_per_claim": 0.15,
+            "time_per_claim": 0.15,
+        },
+        "tolerance": {
+            "accuracy": 0.1,
+            "grade": 0.15,
+            "model_cost_per_claim": 1.0,
+            "time_per_claim": 0.25,
+        },
+        "round_limit": 0.5,
+        "improver_concurrency": 25,
+    }
+    actions = [
+        ("post", "/api/dispatches", {"n": 1}),
+        (
+            "post",
+            "/api/evaluations",
+            {"n": 5, "set_name": "evaluation", "size": "tiny"},
+        ),
+        ("post", "/api/rounds", {}),
+        (
+            "post",
+            "/api/rounds/round-id/review",
+            {"proposal_id": "p1", "decision": "approve", "reason": ""},
+        ),
+        ("post", "/api/rounds/round-id/stop", {"stopped_by": "Dana Whitfield"}),
+        ("put", "/api/settings", settings),
+        ("post", "/api/claims/CLM-1001/sign-off", {}),
+    ]
+    for method, path, body in actions:
+        response = client.request(method, path, json=body, headers=AGENT_HEADERS)
+        assert response.status_code == 401, (method, path, response.text)
+
+
+def test_agent_only_operations_refuse_a_handler_token(monkeypatch):
+    app.dependency_overrides.clear()
+    seed()
+    sign_in_dana(monkeypatch)
+    headers = {"Authorization": "Bearer token"}
+    paths = [
+        "/api/policies/POL-2001",
+        "/api/customers/CUS-3001/claims",
+        "/api/documents/search?query=unattended",
+        "/api/documents/wording/sections/5",
+    ]
+    for path in paths:
+        assert client.get(path, headers=headers).status_code == 401
+    assert (
+        client.post(
+            "/api/claims/CLM-1001/attempt",
+            json={"thread_id": "auth"},
+            headers=headers,
+        ).status_code
+        == 401
+    )
+
+
+def test_backend_without_key_serves_handler_and_refuses_agent_routes(monkeypatch):
+    app.dependency_overrides.clear()
+    monkeypatch.delenv("UNDERCOVER_API_KEY", raising=False)
+    seed()
+    sign_in_dana(monkeypatch)
+    headers = {"Authorization": "Bearer token"}
+    assert client.get("/api/claims", headers=headers).status_code == 200
+    assert client.get("/api/claims/CLM-1001", headers=headers).status_code == 200
+    assert (
+        client.post(
+            "/api/claims/CLM-1001/attempt",
+            json={"thread_id": "auth"},
+            headers=headers,
+        ).status_code
+        == 401
+    )
 
 
 def test_wrong_audience_is_refused(monkeypatch):

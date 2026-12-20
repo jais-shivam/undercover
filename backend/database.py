@@ -29,6 +29,7 @@ from sqlalchemy import (
     create_engine,
 )
 from sqlalchemy.engine import Connection, Engine, make_url
+from sqlalchemy.pool import NullPool
 
 T = TypeVar("T")
 
@@ -252,15 +253,31 @@ def sqlite_path() -> str:
     )
 
 
-@lru_cache(maxsize=1)
-def make_engine(url: str, path: str) -> Engine:
+def on_lambda() -> bool:
+    """True when the process is running inside an AWS Lambda function."""
+    return bool(os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
+
+
+@lru_cache(maxsize=4)
+def make_engine(url: str, path: str, lambda_mode: bool = False) -> Engine:
     if url:
+        options: dict[str, Any] = {
+            "connect_args": {
+                "options": "-c search_path=undercover",
+                **({"prepare_threshold": None} if lambda_mode else {}),
+            },
+        }
+        if lambda_mode:
+            options["poolclass"] = NullPool
+        else:
+            options.update(
+                pool_size=3,
+                max_overflow=0,
+                pool_pre_ping=True,
+            )
         return create_engine(
             make_url(url).set(drivername="postgresql+psycopg"),
-            connect_args={"options": "-c search_path=undercover"},
-            pool_size=3,
-            max_overflow=0,
-            pool_pre_ping=True,
+            **options,
         )
     return create_engine(
         URL.create("sqlite", database=path),
@@ -269,7 +286,11 @@ def make_engine(url: str, path: str) -> Engine:
 
 
 def engine() -> Engine:
-    return make_engine(os.getenv("DATABASE_URL", ""), sqlite_path())
+    return make_engine(
+        os.getenv("DATABASE_URL", ""),
+        sqlite_path(),
+        on_lambda() and bool(os.getenv("DATABASE_URL")),
+    )
 
 
 @contextmanager
@@ -287,7 +308,7 @@ def checkpoints() -> Iterator[BaseCheckpointSaver]:
         with psycopg.Connection[DictRow].connect(
             url,
             autocommit=True,
-            prepare_threshold=0,
+            prepare_threshold=None if on_lambda() else 0,
             row_factory=dict_row,
             options="-c search_path=undercover",
         ) as conn:
@@ -318,7 +339,7 @@ class ConnectionPool:
         return psycopg.Connection[DictRow].connect(
             self.url,
             autocommit=True,
-            prepare_threshold=0,
+            prepare_threshold=None if on_lambda() else 0,
             row_factory=dict_row,
             options="-c search_path=undercover",
         )

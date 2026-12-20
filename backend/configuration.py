@@ -2,13 +2,15 @@
 
 from dataclasses import dataclass
 from difflib import ndiff
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.engine import Connection
 
 from backend import database as db
 from backend import records
+from backend.auth import agent_or_handler, current_handler
 
 router = APIRouter(prefix="/api")
 MEASURES = (
@@ -184,21 +186,21 @@ def set_current(conn: Connection, version: int) -> None:
 
 
 @router.get("/configuration", operation_id="get_current_configuration")
-def current() -> dict:
+def current(_: Annotated[dict | None, Depends(agent_or_handler)]) -> dict:
     """Read the current claim-agent configuration without any scores."""
     with db.transaction() as conn:
         return configuration(conn)
 
 
 @router.get("/configurations", operation_id="list_configurations")
-def history() -> dict:
+def history(_: Annotated[dict, Depends(current_handler)]) -> dict:
     """List configuration versions, their changes and held-out scores."""
     with db.transaction() as conn:
         return all_versions(conn)
 
 
 @router.get("/configurations/{version}", operation_id="get_configuration")
-def read(version: int) -> dict:
+def read(version: int, _: Annotated[dict | None, Depends(agent_or_handler)]) -> dict:
     """Read one claim-agent configuration without any scores."""
     with db.transaction() as conn:
         return configuration(conn, version)

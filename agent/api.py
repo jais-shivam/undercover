@@ -1,10 +1,8 @@
 """HTTP tools for the UnderCover agent."""
 
-import os
-
-import httpx
 from langchain_core.tools import tool
 
+from agent.connection import backend, send
 from backend.payout import Calculation
 
 
@@ -12,15 +10,9 @@ class Refused(ValueError):
     """The backend refused this requested claim operation."""
 
 
-def backend() -> httpx.Client:
-    return httpx.Client(
-        base_url=os.getenv("UNDERCOVER_BACKEND", "http://127.0.0.1:8000"), timeout=30
-    )
-
-
 def request(method: str, path: str, body: dict | None = None):
     with backend() as client:
-        response = client.request(method, "/api/" + path, json=body)
+        response = send(client, method, path, body)
     if response.status_code in (404, 409, 422):
         raise Refused(f"Request refused: {response.json()['detail']}")
     response.raise_for_status()

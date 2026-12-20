@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from openai import APIStatusError
 
 from agent import api, improver_client
+from agent.connection import agent_key
 from agent.rounds import RoundRunner
 from agent.worker import DispatchJob, Worker
 from backend.contracts import (
@@ -61,6 +62,7 @@ def release_work(worker: Worker) -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    agent_key()
     with checkpoint_store(4) as saver_factory:
         app.state.worker = Worker(saver_factory=saver_factory)
         stop_stale_runs()

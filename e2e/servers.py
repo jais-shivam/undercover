@@ -20,6 +20,7 @@ from backend.seed import seed
 DASHBOARD = "http://127.0.0.1:5174"
 BACKEND = "http://127.0.0.1:8010"
 PASSWORD = "test-password"
+API_KEY = os.getenv("UNDERCOVER_API_KEY", "e2e")
 
 auth_app = FastAPI()
 auth_app.add_middleware(
@@ -134,7 +135,12 @@ round_requests = []
 
 
 def backend_post(path: str, body: dict) -> dict:
-    response = httpx.post(f"{BACKEND}/api/{path}", json=body, timeout=5)
+    response = httpx.post(
+        f"{BACKEND}/api/{path}",
+        json=body,
+        headers={"X-API-Key": API_KEY},
+        timeout=5,
+    )
     response.raise_for_status()
     return response.json()
 
@@ -151,7 +157,11 @@ def started():
 
 @receiver.post("/claims/{claim_id}/resume", status_code=202)
 def resume(claim_id: str):
-    response = httpx.get(f"http://127.0.0.1:8010/api/claims/{claim_id}", timeout=5)
+    response = httpx.get(
+        f"http://127.0.0.1:8010/api/claims/{claim_id}",
+        headers={"X-API-Key": API_KEY},
+        timeout=5,
+    )
     response.raise_for_status()
     claim = response.json()
     notifications.append(

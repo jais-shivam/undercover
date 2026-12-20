@@ -14,7 +14,7 @@ def resolve(name: str | None = None, reasoning_effort: str | None = None):
     configured = name or os.getenv("MODEL_NAME")
     resolved_name = configured or DEFAULT_MODEL
     if reasoning_effort is None:
-        reasoning_effort = "low" if resolved_name == DEFAULT_MODEL else "none"
+        reasoning_effort = "low" if resolved_name == DEFAULT_MODEL else "default"
     return resolved_name, reasoning_effort
 
 
@@ -24,17 +24,26 @@ def model(
     reasoning_effort: str | None = None,
     output_tokens: int = 1600,
     timeout: int = 120,
+    max_retries: int = 2,
 ) -> ChatOpenAI:
     resolved_name, resolved_effort = resolve(name, reasoning_effort)
     return ChatOpenAI(
         model=resolved_name,
         base_url="https://openrouter.ai/api/v1",
         api_key=SecretStr(os.environ["OPENROUTER_API_KEY"]),
-        reasoning_effort=resolved_effort,
+        reasoning_effort=None if resolved_effort == "default" else resolved_effort,
         max_completion_tokens=output_tokens,
         timeout=timeout,
-        max_retries=2,
+        max_retries=max_retries,
     )
+
+
+def screening_model() -> ChatOpenAI:
+    """Resolve the pre-claim instruction check without provider retries."""
+    configured = os.getenv("MODEL_NAME")
+    if configured:
+        return model(name=configured, reasoning_effort="default", max_retries=0)
+    return model(name=DEFAULT_MODEL, reasoning_effort="none", max_retries=0)
 
 
 def improver_model() -> ChatOpenAI:

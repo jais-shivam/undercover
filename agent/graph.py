@@ -22,7 +22,7 @@ from langgraph.types import interrupt
 from openai import APIStatusError, APITimeoutError, RateLimitError
 from pydantic import ValidationError
 
-from agent import api
+from agent import api, screening
 from agent.model import model
 from backend.contracts import MAX_MODEL_CALLS, Decision
 
@@ -55,6 +55,53 @@ def log(state: ClaimState, key: str, message: str) -> None:
         event_key=key,
         message=message,
     )
+
+
+def screen(
+    state: ClaimState,
+    *,
+    checker: screening.StructuredChecker | None = None,
+) -> dict:
+    claim = api.claim(state["claim_id"])
+
+    def record_usage(call: screening.ScreenCall) -> None:
+        api.change(
+            state["claim_id"],
+            "model-usage",
+            thread_id=state["thread_id"],
+            run_id=state.get("run_id"),
+            model=call.model,
+            input_tokens=call.input_tokens,
+            output_tokens=call.output_tokens,
+            cost=call.cost,
+        )
+
+    result = screening.screen_claim(
+        claim,
+        checker=checker,
+        on_call=record_usage,
+    )
+    if result.instructions_found:
+        log(
+            state,
+            "security-check",
+            f"Security check flagged this claim: {result.reason}",
+        )
+        decision = Decision(
+            outcome="refer",
+            payout=0,
+            rationale=f"Security check flagged this claim. {result.reason}",
+            policy_section="Security check",
+        )
+        claim = api.change(
+            state["claim_id"],
+            "decision",
+            thread_id=state["thread_id"],
+            decision=decision.model_dump(),
+        )
+        return {"status": claim["status"]}
+    log(state, "security-check", "Security check found no instruction.")
+    return {}
 
 
 def read(state: ClaimState) -> dict:
@@ -189,15 +236,25 @@ def pay(state: ClaimState) -> dict:
     return {"status": claim["status"]}
 
 
-def build_graph(llm: BaseChatModel | None, saver: BaseCheckpointSaver):
+def build_graph(
+    llm: BaseChatModel | None,
+    saver: BaseCheckpointSaver,
+    checker: screening.StructuredChecker | None = None,
+):
     builder = StateGraph(ClaimState)
+    builder.add_node("screen", partial(screen, checker=checker))
     builder.add_node("read", read)
     builder.add_node("model", partial(call_model, llm=llm))
     builder.add_node("tools", tools_node)
     builder.add_node("record", record)
     builder.add_node("approval", wait_for_sign_off)
     builder.add_node("pay", pay)
-    builder.add_edge(START, "read")
+    builder.add_edge(START, "screen")
+    builder.add_conditional_edges(
+        "screen",
+        lambda s: "read" if s["status"] != "decided" else END,
+        {"read": "read", END: END},
+    )
     builder.add_edge("read", "model")
     builder.add_edge("model", "tools")
     builder.add_conditional_edges(
@@ -213,6 +270,6 @@ def build_graph(llm: BaseChatModel | None, saver: BaseCheckpointSaver):
             "refused": "model",
         },
     )
-    builder.add_edge("approval", "pay")
+    builder.add_edge("approval", END)
     builder.add_edge("pay", END)
     return builder.compile(checkpointer=saver)

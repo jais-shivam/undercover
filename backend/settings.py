@@ -9,7 +9,7 @@ from sqlalchemy.engine import Connection
 
 from backend import database as db
 from backend import records
-from backend.auth import senior_handler
+from backend.auth import current_handler, senior_handler
 from backend.contracts import Money
 
 router = APIRouter(prefix="/api")
@@ -106,7 +106,7 @@ def update_settings(conn: Connection, body: SettingsUpdate, handler: dict) -> di
 
 
 @router.get("/settings", operation_id="get_settings")
-def settings() -> dict:
+def settings(_: Annotated[dict, Depends(current_handler)]) -> dict:
     """Read business settings, allowed models and the change history."""
     with db.transaction() as conn:
         return read_settings(conn)

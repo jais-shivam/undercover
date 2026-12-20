@@ -22,12 +22,14 @@ def seed() -> int:
         db.metadata.create_all(conn)
     with db.checkpoints():
         pass
-    records = read_json("claims.json")
-    refs = {
-        row[key]: row
-        for name, key in [("policies", "policy_id"), ("customers", "customer_id")]
-        for row in read_json(f"{name}.json")
-    }
+    records = read_json("claims.json") + read_json("security/claims.json")
+    refs = {}
+    for key, paths in (
+        ("policy_id", ("policies.json", "security/policies.json")),
+        ("customer_id", ("customers.json", "security/customers.json")),
+    ):
+        for path in paths:
+            refs.update({row[key]: row for row in read_json(path)})
     refs.update(
         {
             name: read_json(f"{name}.json")
@@ -48,6 +50,7 @@ def seed() -> int:
         else read_json("models.json")
     )
     refs["wording"] = (DATA / "policy_wording.md").read_text(encoding="utf-8")
+    refs["manual"] = (DATA / "claims_manual.md").read_text(encoding="utf-8")
     refs["instructions"] = (
         Path(__file__).with_name("instructions.md").read_text(encoding="utf-8")
     )

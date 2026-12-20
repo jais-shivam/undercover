@@ -1,17 +1,45 @@
 """Verify Supabase sign-ins and resolve the signed-in handler."""
 
 import os
+import secrets
 from functools import lru_cache
 from typing import Annotated
 
 import jwt
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from backend import database as db
 from backend import records
 
 bearer = HTTPBearer(auto_error=False)
+AGENT_KEY_ENV = "UNDERCOVER_API_KEY"
+AGENT_KEY_HEADER = "X-API-Key"
+
+
+def agent_key_matches(request: Request) -> bool:
+    """True when the request carries the configured agent API key."""
+    expected = os.getenv(AGENT_KEY_ENV)
+    provided = request.headers.get(AGENT_KEY_HEADER, "")
+    if not expected or not provided:
+        return False
+    return secrets.compare_digest(provided, expected)
+
+
+def require_agent(request: Request) -> None:
+    """Allow only a request carrying the agent's API key."""
+    if not agent_key_matches(request):
+        raise HTTPException(401, "A valid agent API key is required")
+
+
+def agent_or_handler(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> dict | None:
+    """Allow either the agent key or a signed-in handler for shared reads."""
+    if agent_key_matches(request):
+        return None
+    return current_handler(credentials)
 
 
 @lru_cache(maxsize=4)

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { signIn } from "./auth";
+import { agentHeaders, handlerHeaders, signIn } from "./auth";
 
 test.describe.configure({ mode: "serial" });
 
@@ -57,11 +57,15 @@ test("an evaluation played through the API appears on the scoreboard", async ({
   page,
   request,
 }) => {
+  const handlerAuth = await handlerHeaders(request);
   const before = (await (
-    await request.get("http://127.0.0.1:8010/api/claims")
+    await request.get("http://127.0.0.1:8010/api/claims", {
+      headers: handlerAuth,
+    })
   ).json()) as unknown[];
   const run = (await (
     await request.post("http://127.0.0.1:8010/api/runs", {
+      headers: agentHeaders(),
       data: {
         kind: "evaluation",
         n: 5,
@@ -77,11 +81,12 @@ test("an evaluation played through the API appears on the scoreboard", async ({
     const thread = "e2e-eval-" + String(index);
     await request.post(
       "http://127.0.0.1:8010/api/claims/" + claimId + "/attempt",
-      { data: { thread_id: thread } },
+      { headers: agentHeaders(), data: { thread_id: thread } },
     );
     await request.post(
       "http://127.0.0.1:8010/api/claims/" + claimId + "/decision",
       {
+        headers: agentHeaders(),
         data: {
           thread_id: thread,
           decision: {
@@ -96,9 +101,12 @@ test("an evaluation played through the API appears on the scoreboard", async ({
   }
   await request.post(
     "http://127.0.0.1:8010/api/runs/" + run.run_id + "/finish",
+    { headers: agentHeaders() },
   );
   const after = (await (
-    await request.get("http://127.0.0.1:8010/api/claims")
+    await request.get("http://127.0.0.1:8010/api/claims", {
+      headers: handlerAuth,
+    })
   ).json()) as unknown[];
   expect(after).toHaveLength(before.length);
 
@@ -160,7 +168,9 @@ test("reviews a round proposal, saves a setting and switches theme", async ({
   await expect
     .poll(async () => {
       const data = (await (
-        await request.get("http://127.0.0.1:8010/api/rounds")
+        await request.get("http://127.0.0.1:8010/api/rounds", {
+          headers: agentHeaders(),
+        })
       ).json()) as RoundApi;
       roundId = data.rounds[0]?.round_id ?? "";
       return data.rounds[0]?.proposals[0]?.status;
@@ -177,7 +187,9 @@ test("reviews a round proposal, saves a setting and switches theme", async ({
   await expect
     .poll(async () => {
       const data = (await (
-        await request.get("http://127.0.0.1:8010/api/rounds")
+        await request.get("http://127.0.0.1:8010/api/rounds", {
+          headers: agentHeaders(),
+        })
       ).json()) as RoundApi;
       const round = data.rounds.find((item) => item.round_id === roundId);
       return {
@@ -233,10 +245,13 @@ test("reviews a round proposal, saves a setting and switches theme", async ({
   await page.getByRole("button", { name: "Save settings" }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await page.getByRole("button", { name: "Confirm save" }).click();
+  const handlerAuth = await handlerHeaders(request);
   await expect
     .poll(async () => {
       const data = (await (
-        await request.get("http://127.0.0.1:8010/api/settings")
+        await request.get("http://127.0.0.1:8010/api/settings", {
+          headers: handlerAuth,
+        })
       ).json()) as SettingsApi;
       return data.values.round_limit;
     })
@@ -270,7 +285,7 @@ test("reviews a round proposal, saves a setting and switches theme", async ({
 
   const finished = await request.post(
     "http://127.0.0.1:8010/api/rounds/" + roundId + "/finish",
-    { data: { reason: "E2E complete" } },
+    { headers: agentHeaders(), data: { reason: "E2E complete" } },
   );
   expect(finished.ok()).toBeTruthy();
 });
